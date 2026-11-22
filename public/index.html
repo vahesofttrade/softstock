@@ -276,7 +276,7 @@
         </div>
       </div>
 
-      <div id="forecastMethodBanner" style="margin-bottom:14px;padding:10px 16px;background:#EFF6FF;border:1px solid #93c5fd;border-radius:var(--radius-sm);font-size:12px;color:#1d4ed8;display:flex;align-items:center;gap:8px"><span>📊</span><span id="forecastMethodDesc">Используется <b>взвешенное среднее</b> (70% посл. 30д + 30% за всё время).</span></div>
+      <div id="forecastMethodBanner" style="margin-bottom:14px;padding:10px 16px;background:#EFF6FF;border:1px solid #93c5fd;border-radius:var(--radius-sm);font-size:12px;color:#1d4ed8;display:flex;align-items:center;gap:8px"><span>📊</span><span id="forecastMethodDesc">Используется <b>взвешенное среднее</b>: 70% — расход за последние 30 дней ÷ 30, 30% — расход с 1 января ÷ дни с 1 января (календарные дни, без крупных разовых отгрузок).</span></div>
 
       <div class="avg-grid" id="forecastSummary"></div>
 
@@ -757,9 +757,12 @@
 
       <!-- 3. что готово -->
       <div class="card">
-        <div class="card-title" style="margin-bottom:10px">Готово у поставщика и наша потребность</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+          <div class="card-title" style="margin:0">Готово у поставщика и наша потребность</div>
+          <button class="btn btn-ghost btn-sm" id="ssEditBtn" onclick="ssOpenEditStock()">✎ Редактировать остаток</button>
+        </div>
         <div style="overflow-x:auto"><table id="ssStockTable"><thead><tr>
-          <th>Товар</th><th>Тип</th><th>Склад</th><th>Готово у пост., кг</th><th>Наш остаток</th><th>В пути</th><th>Потребность/мес</th><th>Запас, дн.</th><th>Нужно до цели</th><th>В плане</th>
+          <th>Товар</th><th>Тип</th><th>Склад</th><th>Готово у пост., кг</th><th>Наш остаток</th><th>В пути</th><th>Потребность/мес</th><th>Запас, дн.</th><th>Нужно до цели</th><th>В плане</th><th class="nosort"></th>
         </tr></thead><tbody></tbody></table></div>
       </div>
     </div>

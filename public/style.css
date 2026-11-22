@@ -583,3 +583,14 @@ tr[data-pcard]:hover td{background:var(--brand-light)}
 .dyn-cp tr:last-child td{border-bottom:0}
 .dyn-cp .dyn-now{background:#EEF4FD}
 .dyn-ctl select.ctl{max-width:260px}
+
+/* правка остатка поставщика */
+#ssEdModal{position:fixed;inset:0;background:rgba(15,23,20,.45);z-index:2000;align-items:center;justify-content:center;display:none}
+.ss-ed-box{width:760px;max-height:calc(100vh - 40px);display:flex;flex-direction:column}
+.ss-ed-scroll{overflow:auto;flex:1;min-height:120px;max-height:55vh;border:1px solid var(--border);border-radius:var(--radius-sm)}
+.ss-ed-table{width:100%;border-collapse:collapse;font-size:13px}
+.ss-ed-table th{position:sticky;top:0;background:var(--surface-2);font-size:11px;text-transform:uppercase;letter-spacing:.03em;color:var(--text-2);text-align:left;padding:6px 8px;z-index:1}
+.ss-ed-table td{padding:5px 8px;border-top:1px solid var(--border);vertical-align:middle}
+.ss-ed-table select{width:100%;max-width:440px}
+.ss-ed-table tr.ss-ed-focus td{background:#EEF4FD}
+.pend-cell b{color:var(--brand)}

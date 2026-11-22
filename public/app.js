@@ -128,7 +128,8 @@ function toggleSidebar(force){
 // ---------------------------------------------------------------
 async function refreshAll(){
   await Promise.all([loadProducts(), loadSuppliers(), loadDeliveries(), loadStockLog(), loadReservations(), loadProfileNames(), loadSupStock()]);
-  loadDynamics(true).then(()=>{ try{ renderOrders(); }catch(e){} });
+  // после загрузки крупных отгрузок пересчитываем расход (они исключаются из среднего)
+  loadDynamics(true).then(()=>{ if(dynLarge && dynLarge.length){ try{ renderLevels(); renderForecast(); renderDashboard(); }catch(e){} } try{ renderOrders(); }catch(e){} });
   fillProductSelects();
   fillSupplierSelect();
   renderDashboard();
@@ -244,34 +245,39 @@ function onDeliveryProductSelect(){
   hint.textContent = '✓ '+p.name+' selected';
 }
 
-// avg daily usage (m/day) per product — matches the old app's "weighted" rate:
-// 70% × (last-30-days total ÷ distinct active days within that window)
-// + 30% × (all-time total ÷ distinct active days ever), falling back to whichever exists.
+// Взвешенный средний расход в день по товару (кг/день), по КАЛЕНДАРНЫМ дням:
+//   70% × (расход за последние 30 дней ÷ 30)
+// + 30% × (расход с 1 января ÷ число дней с 1 января; для товара, который появился позже, — с первого списания, но не меньше 30 дней)
+// Крупные разовые отгрузки (раздел «Динамика расхода») не учитываются.
+// Раньше (как в старой программе) делили на число дней, когда было списание, — это завышало расход в 2–10 раз.
+function avgDailyLargeSet(){
+  const set = new Set();
+  (typeof dynLarge!=='undefined' ? dynLarge : []).forEach(l=> set.add(l.product_id+'|'+String(l.d).slice(0,10)));
+  return set;
+}
 function avgDailyByProduct(){
-  const since30 = daysAgoISO(29);
-  const sum30 = {}, days30 = {};   // days30[pid] = Set of dates with usage in last 30d
-  const sumAll = {}, daysAll = {};
+  const today = todayISO(), since30 = daysAgoISO(29);
+  const jan1 = today.slice(0,4)+'-01-01';
+  const dayDiff = (a,b)=> Math.round((new Date(b+'T00:00:00') - new Date(a+'T00:00:00'))/86400000) + 1;
+  const large = avgDailyLargeSet();
+  const sum30 = {}, sumAll = {}, first = {};
   stockLog.forEach(r=>{
     if(r.operation!=='deduct') return;
     const q = Number(r.quantity);
-    if(!(q>0)) return;
-    if(!sumAll[r.product_id]) { sumAll[r.product_id]=0; daysAll[r.product_id]=new Set(); }
-    sumAll[r.product_id]+=q; daysAll[r.product_id].add(r.date);
-    if(r.date>=since30){
-      if(!sum30[r.product_id]) { sum30[r.product_id]=0; days30[r.product_id]=new Set(); }
-      sum30[r.product_id]+=q; days30[r.product_id].add(r.date);
-    }
+    if(!(q>0) || r.date<jan1 || r.date>today) return;
+    if(large.has(r.product_id+'|'+r.date)) return;
+    sumAll[r.product_id] = (sumAll[r.product_id]||0) + q;
+    if(!first[r.product_id] || r.date<first[r.product_id]) first[r.product_id] = r.date;
+    if(r.date>=since30) sum30[r.product_id] = (sum30[r.product_id]||0) + q;
   });
+  const ytdDays = dayDiff(jan1, today);
   const out = {};
-  const allIds = new Set([...Object.keys(sumAll), ...Object.keys(sum30)]);
-  allIds.forEach(pid=>{
-    const rate30 = days30[pid] && days30[pid].size>0 ? sum30[pid]/days30[pid].size : 0;
-    const rateAll = daysAll[pid] && daysAll[pid].size>0 ? sumAll[pid]/daysAll[pid].size : 0;
-    let rate;
-    if(rate30>0 && rateAll>0) rate = rate30*0.7 + rateAll*0.3;
-    else if(rate30>0) rate = rate30;
-    else rate = rateAll;
-    out[pid] = rate;
+  Object.keys(sumAll).forEach(pid=>{
+    const firstDays = dayDiff(first[pid], today);
+    const days = Math.min(ytdDays, Math.max(firstDays, 30));
+    const rate30 = (sum30[pid]||0) / 30;
+    const rateYtd = sumAll[pid] / days;
+    out[pid] = rate30*0.7 + rateYtd*0.3;
   });
   return out;
 }
@@ -1040,6 +1046,34 @@ function manualDailyRate(p){
   return (p.manual_monthly_rate && p.manual_monthly_rate>0) ? p.manual_monthly_rate/30 : null;
 }
 
+// ── ожидаемые поставки по товару: машина, поставщик, дата (подсказка во всех разделах) ──
+function pendingList(pid){
+  return deliveries.filter(d=>d.product_id===pid && d.status==='pending')
+    .sort((a,b)=> (a.expected_date||'9999') < (b.expected_date||'9999') ? -1 : 1);
+}
+function pendEtaTxt(dt){
+  if(!dt) return 'дата не указана';
+  const days = Math.round((new Date(dt)-new Date(todayISO()))/86400000);
+  const d = dt.slice(8,10)+'.'+dt.slice(5,7);
+  return d + (days<0 ? ` (просрочено ${-days} дн.)` : days===0 ? ' (сегодня)' : days===1 ? ' (завтра)' : ` (через ${days} дн.)`);
+}
+function pendSupName(d){ return d.suppliers?.name || suppliers.find(s=>s.id===d.supplier_id)?.name || 'поставщик ?'; }
+function pendTruckName(d){ return d.plate_no ? 'машина '+d.plate_no : 'без номера машины'; }
+function pendingTip(pid){
+  return pendingList(pid).map(d=>`🚚 ${pendTruckName(d)} · ${pendSupName(d)}: ${fmt(d.quantity).toLocaleString()} кг — ${pendEtaTxt(d.expected_date)}`).join('\n');
+}
+// ячейка «Ожидается»: сумма + ближайшая машина/поставщик, при наведении — все машины
+function pendingCellHtml(pid, opts={}){
+  const list = pendingList(pid);
+  if(!list.length) return '<span style="color:var(--text-3)">—</span>';
+  const total = list.reduce((s,d)=>s+Number(d.quantity||0),0);
+  const first = list[0], late = list.some(d=>d.expected_date && d.expected_date<todayISO());
+  const nT = list.length, wT = (nT%10>=2&&nT%10<=4&&(nT%100<10||nT%100>=20)) ? 'машины' : (nT%10===1&&nT%100!==11) ? 'машина' : 'машин';
+  const sub = list.length>1 ? `${nT} ${wT} · ближ. ${first.expected_date?first.expected_date.slice(8,10)+'.'+first.expected_date.slice(5,7):'—'}`
+    : `${escHtml(pendSupName(first))}${first.expected_date?' · '+first.expected_date.slice(8,10)+'.'+first.expected_date.slice(5,7):''}`;
+  return `<span class="sup-cell pend-cell" title="${escHtml(pendingTip(pid))}"><b>+${fmt(total).toLocaleString()}${opts.kg?' кг':''}</b><span class="sup-cell-n" style="${late?'color:var(--red)':''}">${sub}</span></span>`;
+}
+
 function pendingInfo(pid){
   const pend = deliveries.filter(d=>d.product_id===pid && d.status==='pending');
   const qty = pend.reduce((s,d)=>s+Number(d.quantity||0),0);
@@ -1189,9 +1223,7 @@ function renderLevels(){
     const daysText = balance===0 ? '0д' : !isFinite(days) ? '∞' : Math.floor(days)+'д';
     const levelPct = !isFinite(days) ? 100 : Math.min(100, Math.round(days/90*100));
     const levelColor = balance===0 ? 'var(--red)' : days<7 ? 'var(--red)' : days<30 ? 'var(--amber)' : 'var(--green)';
-    const pendingCell = pending.qty>0
-      ? `<span class="num" style="color:var(--brand);font-weight:600">+${fmt(pending.qty).toLocaleString()} кг</span>${pending.eta?`<div style="font-size:10px;color:var(--text-3)">${pending.eta}</div>`:''}`
-      : '—';
+    const pendingCell = pending.qty>0 ? pendingCellHtml(p.id, {kg:true}) : '—';
     const dailyCell = usedManual
       ? `${fmt(daily).toLocaleString()} <a href="#" onclick="event.preventDefault();editManualRate(${p.id})" title="Изменить ручную норму">✏️</a>`
       : (canEdit() ? `${daily>0?fmt(daily).toLocaleString():'—'} <a href="#" onclick="event.preventDefault();editManualRate(${p.id})" title="Задать ручную норму" style="opacity:.5">✏️</a>` : (daily>0?fmt(daily).toLocaleString():'—'));
@@ -1263,7 +1295,7 @@ function onForecastMethodChange(){
   lblM.style.color = isManual ? 'var(--brand)' : 'var(--text-3)'; lblM.style.fontWeight = isManual ? 700 : 500;
   document.getElementById('forecastMethodDesc').innerHTML = isManual
     ? 'Используется <b>ручная норма</b> (кг/мес ÷ 30), при отсутствии — взвешенное среднее.'
-    : 'Используется <b>взвешенное среднее</b> (70% посл. 30д + 30% за всё время).';
+    : 'Используется <b>взвешенное среднее</b>: 70% — расход за последние 30 дней ÷ 30, 30% — расход с 1 января ÷ дни с 1 января (календарные дни, без крупных разовых отгрузок).';
   document.getElementById('forecastMethodBanner').style.background = isManual ? 'var(--brand-light)' : '#EFF6FF';
   document.getElementById('forecastMethodBanner').style.borderColor = isManual ? 'var(--brand)' : '#93c5fd';
   document.getElementById('forecastMethodBanner').style.color = isManual ? 'var(--brand-dark)' : '#1d4ed8';
@@ -1414,9 +1446,10 @@ function renderForecast(){
       const deliverySection = hasPending ? `<div style="background:#EFF6FF;border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:8px 10px;margin-top:2px">
           <div style="font-size:10px;font-weight:700;color:#1d4ed8;margin-bottom:4px">🚚 Ожидаемые поставки</div>
           <div style="display:flex;flex-direction:column;gap:3px">
-            ${pend.map(d=>`<div style="display:flex;align-items:center;justify-content:space-between;font-size:11px">
-              <span style="color:#1d4ed8;font-weight:600">+${fmt(d.quantity).toLocaleString()} кг</span>
-              <span style="color:var(--text-2)">${d.expected_date||''}</span>
+            ${pend.sort((a,b)=>(a.expected_date||'9999')<(b.expected_date||'9999')?-1:1).map(d=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px" title="${escHtml('🚚 '+pendTruckName(d)+' · '+pendSupName(d)+': '+fmt(d.quantity).toLocaleString()+' кг — '+pendEtaTxt(d.expected_date))}">
+              <span style="color:#1d4ed8;font-weight:600;white-space:nowrap">+${fmt(d.quantity).toLocaleString()} кг</span>
+              <span style="color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0">${escHtml(pendSupName(d))}${d.plate_no?' · '+escHtml(d.plate_no):''}</span>
+              <span style="color:${d.expected_date&&d.expected_date<todayISO()?'var(--red)':'var(--text-2)'};white-space:nowrap">${d.expected_date?d.expected_date.slice(8,10)+'.'+d.expected_date.slice(5,7):''}</span>
             </div>`).join('')}
           </div>
           ${daysWithDelivery!==null?`<div style="margin-top:6px;padding-top:6px;border-top:1px solid #93c5fd;font-size:11px;color:#1d4ed8">⏱ С учётом поставки: <strong>${daysWithDelivery} дн.</strong></div>`:''}
@@ -1520,7 +1553,7 @@ function syncOrderRateToggle(){
   const d = document.getElementById('orderRateDesc');
   if(d) d.innerHTML = isManual
     ? 'Месячная потребность = <b>ручная норма</b> (кг/мес из карточки товара); если нормы нет — взвешенное среднее.'
-    : 'Месячная потребность = <b>взвешенное среднее</b> × 30 (70% последних 30 дней + 30% с начала года).';
+    : 'Месячная потребность = <b>взвешенное среднее</b> × 30: 70% — расход за последние 30 дней, 30% — средний месяц с 1 января (календарные дни, без крупных разовых отгрузок).';
 }
 function buildOrderRows(){
   const avgByProd = avgDailyByProduct();
@@ -1655,7 +1688,7 @@ function orderRowHtml(r){
     <td>${p.width_cm??'—'}</td><td>${p.ply}</td><td>${p.gsm??'—'}</td>
     <td class="num" style="color:${balColor};font-weight:600">${fmt(p.balance).toLocaleString()}${p.balance==0?' <span class="badge badge-critical" style="margin-left:2px">ZERO</span>':''}</td>
     <td class="num" style="font-weight:600;color:${daysColor}">${r.daysLeft==null?'<span style="color:var(--text-3);font-weight:400">∞</span>':r.daysLeft+'d'}${urgent?' 🚨':''}</td>
-    <td class="num" style="color:var(--brand)">${r.pending>0?'+'+fmt(r.pending).toLocaleString():'—'}</td>
+    <td class="num" data-sort="${r.pending}">${r.pending>0?pendingCellHtml(p.id):'—'}</td>
     <td class="num" data-sort="${supStockFor(p.id).total}">${supStockCellHtml(p.id)}</td>
     <td class="num" style="color:var(--text-2)">${r.monthly>0?fmt(r.monthly).toLocaleString()+' kg'+(r.usedManual?' <span style="font-size:10px;font-weight:600;color:var(--brand)">ручн.</span>':(orderRateMode==='manual'?' <span style="font-size:10px;color:var(--text-3)" title="Ручной нормы нет — взято взвешенное среднее">взв.</span>':'')):'—'}</td>
     <td>${dynOrderCell(p.id)}</td>
@@ -3185,7 +3218,7 @@ function openProductCard(pid){
     (pendQty>0 ? stat('Ожидается', '+'+fmt(pendQty).toLocaleString()+' кг', 'var(--brand)') : '');
 
   document.getElementById('pcPending').innerHTML = pend.length ? `<div style="background:#EFF6FF;border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;color:#1d4ed8">
-      🚚 ${pend.map(d=>`<b>+${fmt(d.quantity).toLocaleString()} кг</b>${d.expected_date?' · '+d.expected_date:''}${d.suppliers?.name?' · '+d.suppliers.name:''}`).join('<br>🚚 ')}
+      🚚 ${[...pend].sort((a,b)=>(a.expected_date||'9999')<(b.expected_date||'9999')?-1:1).map(d=>`<b>+${fmt(d.quantity).toLocaleString()} кг</b> · ${escHtml(pendTruckName(d))} · ${escHtml(pendSupName(d))} · ${pendEtaTxt(d.expected_date)}`).join('<br>🚚 ')}
     </div>` : '';
 
   document.getElementById('pc-id').value = p.id;
@@ -4135,9 +4168,11 @@ function renderSupPlan(){
   if(!sid || !rowsAll.length){
     ssLastPlan = null;
     host.innerHTML = `<div class="empty">${supStockError ? escHtml(supStockError) : 'Для этого поставщика остаток ещё не загружен — загрузите его выше.'}</div>`;
-    tb.innerHTML = '<tr><td colspan="10" class="empty">Нет данных</td></tr>';
+    tb.innerHTML = '<tr><td colspan="11" class="empty">Нет данных</td></tr>';
+    const eb = document.getElementById('ssEditBtn'); if(eb) eb.style.display = sid && canEdit() ? '' : 'none';
     return;
   }
+  const eb = document.getElementById('ssEditBtn'); if(eb) eb.style.display = canEdit() ? '' : 'none';
   const plan = ssPlanFor(sid); ssLastPlan = { plan, sid, wh };
   ssEdit = ssEditStore[ssKey(sid, wh)] || null;
   const trucksNow = ssCurrentTrucks();
@@ -4154,15 +4189,139 @@ function renderSupPlan(){
       <td style="font-size:12px;color:var(--text-2)">${whOf(x.p.id)}</td>
       <td class="num"><b>${fmt(x.ready).toLocaleString()}</b></td>
       <td class="num" style="color:${x.bal<=0?'var(--red)':'inherit'}">${fmt(x.bal).toLocaleString()}</td>
-      <td class="num">${x.pending?fmt(x.pending).toLocaleString():'—'}</td>
+      <td class="num" data-sort="${x.pending}">${x.pending?pendingCellHtml(x.p.id):'—'}</td>
       <td class="num">${x.monthly>0?fmt(x.monthly).toLocaleString():'—'}</td>
       <td class="num" data-sort="${isFinite(x.cover)?x.cover:999999}">${isFinite(x.cover)?Math.floor(x.cover):'∞'}</td>
       <td class="num" style="color:${x.need>0?'var(--red)':'var(--text-3)'}">${x.need>0?fmt(x.need).toLocaleString():'—'}</td>
       <td class="num"><b>${planned[x.p.id]?fmt(planned[x.p.id]).toLocaleString():'—'}</b></td>
-    </tr>`).join('') + unmatched.map(r=>`<tr class="ss-unmatched"><td colspan="2">${escHtml(r.raw_name)} <span class="pc-note" style="display:inline">не сопоставлено</span></td><td style="font-size:12px">${escHtml(whName(r.warehouse))}</td><td class="num">${fmt(r.quantity).toLocaleString()}</td><td colspan="6"></td></tr>`).join('')
-    || '<tr><td colspan="10" class="empty">Нет данных</td></tr>';
+      <td>${canEdit()?`<button class="btn btn-ghost btn-sm" title="Исправить остаток" onclick="event.stopPropagation();ssOpenEditStock(${x.p.id})">✎</button>`:''}</td>
+    </tr>`).join('') + unmatched.map(r=>`<tr class="ss-unmatched"><td colspan="2">${escHtml(r.raw_name)} <span class="pc-note" style="display:inline">не сопоставлено</span></td><td style="font-size:12px">${escHtml(whName(r.warehouse))}</td><td class="num">${fmt(r.quantity).toLocaleString()}</td><td colspan="6"></td><td>${canEdit()?`<button class="btn btn-ghost btn-sm" title="Сопоставить / исправить" onclick="ssOpenEditStock()">✎</button>`:''}</td></tr>`).join('')
+    || '<tr><td colspan="11" class="empty">Нет данных</td></tr>';
 
   renderSupTrucks();
+}
+
+// ── ручная правка остатка поставщика ──
+// Открывает все строки выбранного поставщика/склада: можно поменять количество, сопоставить товар,
+// перенести на другой склад, удалить строку, добавить новую и поменять дату «на». Сохраняется одной кнопкой.
+let ssEd = null;   // { sid, wh, rows:[{id?, product_id, raw_name, warehouse, quantity, del?}], asOf, focus }
+function ssOpenEditStock(focusPid){
+  if(!canEdit()){ toast('Нет прав на изменение', true); return; }
+  const sid = Number(document.getElementById('ssSupplier').value); if(!sid){ toast('Выберите поставщика', true); return; }
+  const wh = ssSelWh();
+  const src = ssRowsSel(sid, wh);
+  const asOf = src.length ? src.map(r=>r.as_of).sort().pop() : todayISO();
+  ssEd = { sid, wh, asOf, focus: focusPid||null,
+    rows: src.map(r=>({ id:r.id, product_id:r.product_id, raw_name:r.raw_name||'', warehouse:r.warehouse||'', quantity:Number(r.quantity)||0,
+      width_cm:r.width_cm, ply:r.ply, gsm:r.gsm, orig:{ product_id:r.product_id, warehouse:r.warehouse||'', quantity:Number(r.quantity)||0, as_of:r.as_of } }))
+      .sort((a,b)=>{ const pa = products.find(p=>p.id===a.product_id), pb = products.find(p=>p.id===b.product_id);
+        return (!pa)-(!pb) || (pa&&pb ? productOrderCmp(pa,pb) : String(a.raw_name).localeCompare(b.raw_name)) || String(a.warehouse).localeCompare(b.warehouse); }) };
+  if(wh!=='__all' && !src.length) ssEd.rows.push({ product_id:null, raw_name:'', warehouse:wh, quantity:0, isNew:true });
+  let m = document.getElementById('ssEdModal');
+  if(!m){ m = document.createElement('div'); m.id = 'ssEdModal'; m.className = 'modal-bg'; document.body.appendChild(m);
+    m.addEventListener('click', e=>{ if(e.target===m) ssCloseEditStock(); }); }
+  ssRenderEditStock();
+  m.style.display = 'flex';
+  if(focusPid) setTimeout(()=>{ const el = document.querySelector(`#ssEdModal tr[data-pid="${focusPid}"] input[type=number]`); if(el){ el.scrollIntoView({block:'center'}); el.select(); } }, 40);
+}
+function ssCloseEditStock(force){
+  if(!force && ssEd && ssEdDirty() && !confirm('Закрыть без сохранения? Изменения пропадут.')) return;
+  const m = document.getElementById('ssEdModal'); if(m) m.style.display = 'none'; ssEd = null;
+}
+function ssEdDirty(){
+  if(!ssEd) return false;
+  return ssEd.rows.some(r=> r.del ? !!r.id : (!r.id ? Number(r.quantity)>0 : (r.product_id!==r.orig.product_id || r.warehouse!==r.orig.warehouse || Math.abs(Number(r.quantity)-r.orig.quantity)>0.001)))
+    || (document.getElementById('ssEdAsOf') && document.getElementById('ssEdAsOf').value!==ssEd.asOf);
+}
+function ssRenderEditStock(){
+  const m = document.getElementById('ssEdModal'); if(!m || !ssEd) return;
+  const keepAsOf = document.getElementById('ssEdAsOf')?.value;
+  const sup = suppliers.find(s=>s.id===ssEd.sid), multi = ssEd.wh==='__all';
+  const whs = ssWarehousesOf(ssEd.sid);
+  const prodOpts = sel=> {
+    const sorted = [...products].sort(productOrderCmp);
+    return `<option value="">— не сопоставлено —</option>` + sorted.map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${escHtml(productLabel(p))} [${escHtml(p.type)}]</option>`).join('');
+  };
+  const live = ssEd.rows.filter(r=>!r.del);
+  const total = live.reduce((s,r)=>s+(Number(r.quantity)||0),0);
+  m.innerHTML = `<div class="fc-add-box ss-ed-box">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px">
+      <div><div style="font-size:15px;font-weight:700">✎ Остаток поставщика</div>
+        <div class="pc-note" style="margin:2px 0 0">${escHtml(sup?.name||'')} · ${multi?'все склады':'склад «'+escHtml(whName(ssEd.wh))+'»'} · ${live.length} строк, ${fmt(total).toLocaleString()} кг</div></div>
+      <button class="ss-x" onclick="ssCloseEditStock()" style="font-size:16px">✕</button>
+    </div>
+    <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px">
+      <div class="form-row" style="margin:0"><label>Остаток на дату</label><input type="date" id="ssEdAsOf" value="${escHtml(keepAsOf||ssEd.asOf||todayISO())}"></div>
+      <div class="pc-note" style="margin:0 0 6px;flex:1;min-width:200px">Количество 0 или 🗑 — строка удаляется. Изменения применяются кнопкой «Сохранить».</div>
+    </div>
+    <datalist id="ssEdWhList">${whs.filter(w=>w).map(w=>`<option value="${escHtml(w)}">`).join('')}</datalist>
+    <div class="ss-ed-scroll"><table class="ss-ed-table"><thead><tr>
+      <th>Товар</th>${multi?'<th>Склад</th>':''}<th class="num">Кг</th><th></th></tr></thead><tbody>
+      ${ssEd.rows.map((r,i)=> r.del ? '' : `<tr data-pid="${r.product_id||''}" class="${r.product_id?'':'ss-unmatched'}${ssEd.focus && r.product_id===ssEd.focus?' ss-ed-focus':''}">
+        <td>${r.raw_name?`<div class="pc-note" style="margin:0 0 2px" title="как в файле поставщика">${escHtml(r.raw_name)}</div>`:''}
+          <select onchange="ssEd.rows[${i}].product_id=this.value?Number(this.value):null;ssRenderEditStock()">${prodOpts(r.product_id)}</select></td>
+        ${multi?`<td><input list="ssEdWhList" value="${escHtml(r.warehouse)}" placeholder="Основной" style="width:120px" onchange="ssEd.rows[${i}].warehouse=this.value.trim().replace(/^основной$/i,'')"></td>`:''}
+        <td class="num"><input type="number" min="0" step="1" value="${Math.round(Number(r.quantity)||0)}" style="width:100px;text-align:right" onchange="ssEd.rows[${i}].quantity=Math.max(0,parseFloat(this.value)||0);ssEdTotals()"></td>
+        <td><button class="btn btn-ghost btn-sm" title="Удалить строку" onclick="ssEdDel(${i})">🗑</button></td>
+      </tr>`).join('') || `<tr><td colspan="${multi?4:3}" class="empty">Строк нет — добавьте позицию</td></tr>`}
+    </tbody></table></div>
+    <button class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="ssEdAdd()">＋ Добавить позицию</button>
+    <div class="auth-error" id="ssEdErr"></div>
+    <div class="svc-btns" style="justify-content:flex-end;margin-top:10px">
+      <button class="btn btn-ghost" onclick="ssCloseEditStock()">Отмена</button>
+      <button class="btn btn-brand" id="ssEdSave" onclick="ssSaveEditStock()">💾 Сохранить</button>
+    </div>
+  </div>`;
+}
+function ssEdTotals(){
+  if(!ssEd) return; const live = ssEd.rows.filter(r=>!r.del), sup = suppliers.find(s=>s.id===ssEd.sid);
+  const n = document.querySelector('#ssEdModal .ss-ed-box > div .pc-note');
+  if(n) n.textContent = `${sup?.name||''} · ${ssEd.wh==='__all'?'все склады':'склад «'+whName(ssEd.wh)+'»'} · ${live.length} строк, ${fmt(live.reduce((s,r)=>s+(Number(r.quantity)||0),0)).toLocaleString()} кг`;
+}
+function ssEdDel(i){ const r = ssEd.rows[i]; if(r.id) r.del = true; else ssEd.rows.splice(i,1); ssRenderEditStock(); }
+function ssEdAdd(){
+  const whs = ssWarehousesOf(ssEd.sid);
+  ssEd.rows.push({ product_id:null, raw_name:'', warehouse: ssEd.wh==='__all' ? (whs[0]||'') : ssEd.wh, quantity:0, isNew:true });
+  ssRenderEditStock();
+  setTimeout(()=>{ const rows = document.querySelectorAll('#ssEdModal .ss-ed-table tbody tr'); const last = rows[rows.length-1]; if(last){ last.scrollIntoView({block:'nearest'}); last.querySelector('select')?.focus(); } }, 30);
+}
+async function ssSaveEditStock(){
+  if(!ssEd) return;
+  const err = document.getElementById('ssEdErr'); err.textContent = '';
+  const asOf = document.getElementById('ssEdAsOf').value || todayISO();
+  const asOfChanged = asOf !== ssEd.asOf;
+  const dels = [], upds = [], ins = [];
+  ssEd.rows.forEach(r=>{
+    const q = Math.round((Number(r.quantity)||0)*100)/100;
+    if(r.del || (r.id && !(q>0))){ if(r.id) dels.push(r.id); return; }
+    if(!r.id){ if(!(q>0)) return; if(!r.product_id){ return; }
+      const p = products.find(x=>x.id===r.product_id) || {};
+      ins.push({ supplier_id:ssEd.sid, warehouse:r.warehouse||'', product_id:r.product_id, raw_name:'добавлено вручную', width_cm:p.width_cm??null, ply:p.ply??null, gsm:p.gsm??null, quantity:q, as_of:asOf });
+      return; }
+    const ch = {};
+    if(r.product_id!==r.orig.product_id){ ch.product_id = r.product_id; const p = products.find(x=>x.id===r.product_id); if(p){ ch.width_cm = p.width_cm; ch.ply = p.ply; ch.gsm = p.gsm; } }
+    if(r.warehouse!==r.orig.warehouse) ch.warehouse = r.warehouse;
+    if(Math.abs(q-r.orig.quantity)>0.001) ch.quantity = q;
+    if(asOfChanged || Object.keys(ch).length) ch.as_of = asOf;
+    if(Object.keys(ch).length) upds.push({ id:r.id, ch });
+  });
+  const skipped = ssEd.rows.filter(r=>!r.id && !r.del && Number(r.quantity)>0 && !r.product_id).length;
+  if(skipped){ err.textContent = 'Выберите товар для новых строк (или удалите их).'; return; }
+  if(!dels.length && !upds.length && !ins.length){ ssCloseEditStock(true); toast('Изменений нет'); return; }
+  const btn = document.getElementById('ssEdSave'); btn.disabled = true;
+  try{
+    if(dels.length){ const { data, error } = await sb.from('supplier_stock').delete().in('id', dels).select('id'); if(error) throw error; if(!data || data.length<dels.length) throw new Error('не удалено — нет прав'); }
+    for(const u of upds){ const { data, error } = await sb.from('supplier_stock').update(u.ch).eq('id', u.id).select('id'); if(error) throw error; if(!data || !data.length) throw new Error('не сохранено — нет прав'); }
+    if(ins.length){ const { data, error } = await sb.from('supplier_stock').insert(ins).select('id');
+      if(error) throw error; if(!data || data.length<ins.length) throw new Error('не добавлено — нет прав'); }
+    const sid = ssEd.sid, wh = ssEd.wh;
+    ssCloseEditStock(true);
+    toast(`Остаток поставщика сохранён ✓ (${[upds.length?'изменено '+upds.length:'', ins.length?'добавлено '+ins.length:'', dels.length?'удалено '+dels.length:''].filter(Boolean).join(', ')})`);
+    if(wh==='__all') ssWarehousesOf(sid).forEach(w=>ssDropEdit(sid, w)); ssDropEdit(sid, wh);
+    await loadSupStock(); ssFillWhControls(wh); await renderSupStock(false);
+    try{ renderForecast(); renderLevels(); renderOrders(); }catch(e){}
+  }catch(e){ err.textContent = 'Ошибка: '+(e.message||e); await loadSupStock(); }
+  finally{ if(btn) btn.disabled = false; }
 }
 
 // ── машины: ручная правка плана ──
