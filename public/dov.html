@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Доверенности — SoftStock</title>
+<style>
+  :root { --bg:#f4f6f9; --card:#fff; --ink:#1d2433; --mute:#6b7385; --line:#e1e5ec; --acc:#1f5fbf; --ok:#1e8a4c; --warn:#b26a00; --bad:#c0392b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#16243d; color:#fff; padding:12px 20px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  header a { color:#cfe0ff; text-decoration:none; font-size:14px; }
+  nav { display:flex; gap:4px; margin-left:auto; }
+  nav button { background:transparent; border:1px solid #3a4d70; color:#dfe8ff; padding:6px 12px; border-radius:6px; cursor:pointer; }
+  nav button.on { background:#fff; color:#16243d; }
+  main { max-width:1100px; margin:0 auto; padding:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:16px; margin:0 0 12px; display:flex; align-items:center; gap:8px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:10px 14px; }
+  label.f { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--mute); }
+  label.f.wide { grid-column:1 / -1; }
+  input, select, textarea { font:inherit; color:var(--ink); padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:#fff; width:100%; }
+  input:focus, select:focus, textarea:focus { outline:2px solid #bcd3f5; border-color:var(--acc); }
+  .btn { font:inherit; border:0; border-radius:6px; padding:8px 14px; cursor:pointer; background:var(--acc); color:#fff; white-space:nowrap; }
+  .btn.sec { background:#e8eef8; color:var(--acc); }
+  .btn.ok { background:var(--ok); }
+  .btn.sm { padding:4px 10px; font-size:13px; }
+  .btn.x { background:transparent; color:var(--bad); padding:4px 8px; }
+  .btn:disabled { opacity:.55; cursor:default; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .drop { border:2px dashed var(--line); border-radius:8px; padding:12px; text-align:center; color:var(--mute); cursor:pointer; background:#fafbfd; min-height:86px; display:flex; flex-direction:column; justify-content:center; gap:6px; }
+  .drop.over { border-color:var(--acc); background:#eef4ff; }
+  .drop b { color:var(--ink); }
+  .thumbs { display:flex; gap:6px; flex-wrap:wrap; justify-content:center; }
+  .thumbs span { position:relative; }
+  .thumbs img, .thumbs .pdf { width:64px; height:46px; object-fit:cover; border-radius:4px; border:1px solid var(--line); display:flex; align-items:center; justify-content:center; font-size:11px; background:#fff; }
+  .thumbs i { position:absolute; top:-6px; right:-6px; background:var(--bad); color:#fff; border-radius:50%; width:16px; height:16px; font:11px/16px sans-serif; text-align:center; cursor:pointer; font-style:normal; }
+  .msg { font-size:13px; padding:6px 10px; border-radius:6px; margin-top:10px; }
+  .msg.info { background:#eef4ff; color:var(--acc); }
+  .msg.warn { background:#fff4e0; color:var(--warn); }
+  .msg.err { background:#fdecea; color:var(--bad); }
+  .msg.ok { background:#e7f6ed; color:var(--ok); }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
+  @media (max-width:640px) { .two { grid-template-columns:1fr; } main { padding:12px; } }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { color:var(--mute); font-weight:500; font-size:12px; }
+  td input { padding:5px 7px; }
+  .tag { display:inline-block; background:#eef1f6; border-radius:4px; padding:1px 6px; font-size:12px; color:var(--mute); }
+  .hidden { display:none !important; }
+  #login { max-width:360px; margin:60px auto; }
+  .preview { font:13px/1.5 "Times New Roman", serif; background:#fbfbf8; border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-top:12px; color:#333; text-align:justify; }
+</style>
+</head>
+<body>
+<header>
+  <a href="index.html">← SoftStock</a>
+  <h1>Доверенности водителям</h1>
+  <nav id="tabs" class="hidden">
+    <button data-tab="make" class="on">Оформить</button>
+    <button data-tab="log">Журнал</button>
+    <button data-tab="sup">Поставщики</button>
+  </nav>
+</header>
+
+<main>
+  <!-- вход -->
+  <div id="login" class="card hidden">
+    <h2>Вход в SoftStock</h2>
+    <label class="f">Email<input id="lgEmail" type="email" autocomplete="username"></label><br>
+    <label class="f">Пароль<input id="lgPass" type="password" autocomplete="current-password"></label><br>
+    <button class="btn" id="lgBtn">Войти</button>
+    <div id="lgMsg"></div>
+  </div>
+
+  <!-- оформление -->
+  <section id="pane-make" class="hidden">
+    <div class="card">
+      <h2>Общие данные</h2>
+      <div class="grid">
+        <label class="f">Дата доверенности<input type="date" id="cDate"></label>
+        <label class="f">Действует до (включительно)<input type="date" id="cUntil"></label>
+        <label class="f" style="grid-column:span 2">Перевозчик по умолчанию
+          <input id="cCarrier" placeholder="ООО “АРМЕС”, (юр. адрес: ...)"></label>
+      </div>
+    </div>
+    <div id="cards"></div>
+    <div class="row">
+      <button class="btn sec" id="addCard">+ Ещё водитель</button>
+      <button class="btn ok" id="dlAll">Скачать все</button>
+    </div>
+  </section>
+
+  <!-- журнал -->
+  <section id="pane-log" class="hidden">
+    <div class="card">
+      <h2>Выданные доверенности <span class="tag">последние 100</span></h2>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>№</th><th>Дата</th><th>До</th><th>Водитель</th><th>Паспорт</th><th>Машина</th><th>Поставщик</th><th></th></tr></thead>
+        <tbody id="logBody"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <!-- поставщики -->
+  <section id="pane-sup" class="hidden">
+    <div class="card">
+      <h2>Поставщики для доверенностей</h2>
+      <p style="margin:0 0 10px;color:var(--mute);font-size:13px">Название пишите так, как оно должно стоять в тексте доверенности, например: ООО “Архбум Тиссью Групп”.</p>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>Название в доверенности</th><th>№ контракта</th><th>Дата контракта</th><th>Материальные ценности</th><th>Активен</th><th></th></tr></thead>
+        <tbody id="supBody"></tbody>
+      </table></div>
+      <div class="row" style="margin-top:10px"><button class="btn sec" id="supAdd">+ Добавить поставщика</button></div>
+    </div>
+  </section>
+</main>
+
+<template id="tplCard">
+  <div class="card drv">
+    <h2>Водитель <span class="n"></span> <button class="btn x rm" title="Убрать">✕</button></h2>
+    <div class="row" style="margin-bottom:12px">
+      <select class="saved" style="max-width:420px"><option value="">— выбрать из сохранённых водителей —</option></select>
+      <span style="color:var(--mute);font-size:13px">или загрузите документы:</span>
+    </div>
+    <div class="two">
+      <div class="drop" data-role="passport"><div><b>Паспорт водителя</b><br>фото или скан (JPG, PNG, PDF)</div><div class="thumbs"></div><input type="file" accept="image/*,application/pdf" multiple hidden></div>
+      <div class="drop" data-role="vehicle"><div><b>Техпаспорта</b> тягача и прицепа<br>можно несколько файлов</div><div class="thumbs"></div><input type="file" accept="image/*,application/pdf" multiple hidden></div>
+    </div>
+    <div class="row" style="margin-bottom:12px"><button class="btn scan">Распознать</button></div>
+    <div class="grid">
+      <label class="f">Водитель (как в паспорте)<input data-k="full_name" placeholder="DEMURADZE MERAB"></label>
+      <label class="f">Паспорт №<input data-k="passport_no" placeholder="25AA17444"></label>
+      <label class="f">Марка машины<input data-k="vehicle_make" placeholder="MERCEDES"></label>
+      <label class="f">Госномер<input data-k="vehicle_plate" placeholder="UU114SU"></label>
+      <label class="f">Прицеп госномер<input data-k="trailer_plate" placeholder="пусто — без прицепа"></label>
+      <label class="f">Поставщик<select data-k="supplier_id"></select></label>
+      <label class="f">Исх. №<input data-k="doc_no" placeholder="13K"></label>
+      <label class="f wide">Перевозчик (пусто — строка не печатается)<input data-k="carrier"></label>
+    </div>
+    <div class="preview"></div>
+    <div class="row" style="margin-top:12px"><button class="btn ok dl">Скачать Word</button></div>
+    <div class="out"></div>
+  </div>
+</template>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="dov-doc.js"></script>
+<script src="dov.js"></script>
+</body>
+</html>
