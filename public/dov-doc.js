@@ -77,10 +77,17 @@ function buildPoaDoc(docx, d, images) {
       children: [run(`Услуги по международной грузоперевозке оказывает ${d.carrier}`)],
     }));
   }
-  children.push(new Paragraph({
-    alignment: AlignmentType.CENTER, spacing: { before: 120 },
-    children: [new ImageRun({ type: 'jpg', data: images.stamp, transformation: { width: 566, height: 203 } })],
-  }));
+  if (images.stamp) {
+    children.push(new Paragraph({
+      alignment: AlignmentType.CENTER, spacing: { before: 120 },
+      children: [new ImageRun({ type: 'jpg', data: images.stamp, transformation: { width: 566, height: 203 } })],
+    }));
+  } else {
+    children.push(new Paragraph({
+      spacing: { before: 1200 }, tabStops: [{ type: docx.TabStopType.RIGHT, position: 9355 }],
+      children: [run('Директор\t_______________  Саргсян А.Э.')],
+    }));
+  }
 
   return new Document({
     creator: 'SoftStock',

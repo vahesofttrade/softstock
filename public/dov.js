@@ -178,12 +178,19 @@
     btn.disabled = true; msg(out, 'info', 'Распознаю документы… обычно 10–20 секунд.');
     try {
       const files = await Promise.all(all.map(([r, f]) => toPayload(f, r)));
-      const { data, error } = await sb.functions.invoke('dov-scan', { body: { files } });
-      if (error) {
-        let t = error.message;
-        try { t = (await error.context.json()).error || t; } catch (_) {}
-        throw new Error(t);
+      const { data: ses } = await sb.auth.getSession();
+      const res = await fetch('/.netlify/functions/scan-dov', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', apikey: KEY_, Authorization: 'Bearer ' + (ses.session?.access_token || '') },
+        body: JSON.stringify({ files }),
+      });
+      const text = await res.text();
+      let data;
+      try { data = JSON.parse(text); } catch (_) {
+        throw new Error(res.status === 404 ? 'функция scan-dov не найдена на сайте — дождитесь деплоя Netlify'
+          : res.status === 504 ? 'сервер не успел, попробуйте фото поменьше' : 'сервер ответил HTTP ' + res.status);
       }
+      if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
       for (const k of ['full_name', 'passport_no', 'vehicle_make', 'vehicle_plate', 'trailer_plate']) {
         if (data[k]) $(`[data-k="${k}"]`, card).value = data[k];
       }
@@ -224,7 +231,12 @@
     if (assets) return assets;
     if (!window.docx) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'vendor/docx.iife.js'; s.onload = res; s.onerror = () => rej(new Error('не загрузилась библиотека Word')); document.head.appendChild(s); });
     const get = async (u) => new Uint8Array(await (await fetch(u)).arrayBuffer());
-    assets = { logo: await get('img/dov-logo.jpg'), stamp: await get('img/dov-stamp.jpg') };
+    // печать с подписью хранится в закрытой таблице poa_assets (видна только вошедшим)
+    const { data: st } = await sb.from('poa_assets').select('data').eq('name', 'stamp').maybeSingle();
+    const stamp = st?.data ? Uint8Array.from(atob(st.data), (c) => c.charCodeAt(0)) : null;
+    if (!stamp) alert('Печать не найдена в базе: выполните dov_stamp.sql в Supabase. Пока доверенность будет без печати.');
+    assets = { logo: await get('img/dov-logo.jpg'), stamp };
+    if (!stamp) { const a = assets; assets = null; return a; }
     return assets;
   }
   function saveBlob(blob, name) {
