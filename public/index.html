@@ -406,7 +406,7 @@
         <div class="card-title" style="margin-bottom:12px" id="dvFormTitle">Add delivery</div>
         <input type="hidden" id="dv-edit-id">
         <div class="form-grid">
-          <div class="form-row"><label>Supplier</label><select id="dv-supplier"><option value="">— select supplier —</option></select></div>
+          <div class="form-row"><label>Supplier</label><select id="dv-supplier" onchange="renderPoaTrucks()"><option value="">— select supplier —</option></select></div>
           <div class="form-row"><label>Product Type</label><select id="dv-type-filter" onchange="filterDeliveryProductDropdown()"><option value="">— all types —</option>
             <option>Napkins</option><option>Facial Tissue</option><option>Toilet Paper</option><option>Towels</option><option>Dispenser</option><option>Spunlace</option><option>Other</option>
           </select></div>
@@ -415,8 +415,9 @@
           <div class="form-row"><label>Ply</label><input type="text" id="dv-ply" readonly placeholder="Auto-filled"></div>
           <div class="form-row"><label>GSM</label><input type="text" id="dv-gsm" readonly placeholder="Auto-filled"></div>
           <div class="form-row"><label>Quantity (kg)</label><input type="number" id="dv-qty" min="0" step="0.1" placeholder="e.g. 10000"></div>
-          <div class="form-row"><label>Plate No.</label><input type="text" id="dv-plate" placeholder="e.g. 97AP560"></div>
+          <div class="form-row"><label>Plate No.</label><input type="text" id="dv-plate" placeholder="e.g. 97AP560" oninput="renderPoaTrucks()"></div>
           <div class="form-row full"><label>Expected date</label><input type="date" id="dv-date"></div>
+          <div class="form-row full hidden" id="dvPoaBox"></div>
         </div>
         <div id="dvHint" style="margin-top:6px;padding:9px 14px;background:#FFFBEB;border:1px solid #fcd34d;border-radius:var(--radius-sm);font-size:12px;color:#92400e">💡 Select product — Width, Ply, GSM auto-fill</div>
         <div class="btn-row">

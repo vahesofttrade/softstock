@@ -24,7 +24,7 @@
   const DEFAULT_CARRIER = 'ООО “АРМЕС”, (юр. адрес: Республика Армения, г. Ереван, ул. Оганова 53, ИНН 01267734 )';
   const msg = (box, kind, text) => { box.innerHTML = text ? `<div class="msg ${kind}">${text}</div>` : ''; };
 
-  let suppliers = [], drivers = [], lastNo = '', cardSeq = 0;
+  let suppliers = [], ssSuppliers = [], drivers = [], lastNo = '', cardSeq = 0;
 
   // ---------- вход ----------
   async function start() {
@@ -59,6 +59,8 @@
     const { data, error } = await sb.from('poa_suppliers').select('*').order('name');
     if (error) { alert('Нет таблиц доверенностей. Выполните migration_dov.sql в Supabase.\n' + error.message); return; }
     suppliers = data;
+    const ss = await sb.from('suppliers').select('id,name').order('name');
+    ssSuppliers = ss.data || [];
     $$('.drv').forEach(fillSupplierSelect);
   }
   async function loadDrivers() {
@@ -291,7 +293,8 @@
       <td>${esc(r.full_name)}</td><td>${esc(r.passport_no)}</td>
       <td>${esc(r.vehicle_make)} ${esc(r.vehicle_plate)}${r.trailer_plate ? ' / ' + esc(r.trailer_plate) : ''}</td>
       <td>${esc(r.supplier_name)}</td>
-      <td><button class="btn sec sm" data-again="${r.id}">Word</button></td></tr>`).join('') || '<tr><td colspan="8">Пока пусто</td></tr>';
+      <td>${{ open: '<span class="tag" style="background:#e7f0ff;color:#1f5fbf">в пути</span>', arrived: '<span class="tag" style="background:#e7f6ed;color:#1e8a4c">приехала</span>', closed: '<span class="tag">убрана</span>' }[r.status] || ''}</td>
+      <td><button class="btn sec sm" data-again="${r.id}">Word</button></td></tr>`).join('') || '<tr><td colspan="9">Пока пусто</td></tr>';
     $$('[data-again]', tb).forEach((b) => (b.onclick = async () => {
       const r = data.find((x) => String(x.id) === b.dataset.again);
       const s = suppliers.find((x) => x.id === r.supplier_id) || {};
@@ -308,12 +311,14 @@
       <td><input data-f="contract_no" value="${esc(s.contract_no)}" style="max-width:130px"></td>
       <td><input data-f="contract_date" type="date" value="${esc(s.contract_date)}"></td>
       <td><input data-f="goods" value="${esc(s.goods)}"></td>
+      <td><select data-f="softstock_supplier_id"><option value="">— не связан —</option>${ssSuppliers.map((x) => `<option value="${x.id}" ${x.id === s.softstock_supplier_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></td>
       <td><input data-f="active" type="checkbox" ${s.active ? 'checked' : ''} style="width:auto"></td>
       <td><button class="btn sm save">Сохранить</button></td></tr>`).join('');
     $$('#supBody .save').forEach((b) => (b.onclick = async () => {
       const tr = b.closest('tr'), f = (k) => $(`[data-f="${k}"]`, tr);
       const row = { name: f('name').value.trim(), contract_no: f('contract_no').value.trim() || null,
-        contract_date: f('contract_date').value || null, goods: f('goods').value.trim() || null, active: f('active').checked };
+        contract_date: f('contract_date').value || null, goods: f('goods').value.trim() || null, active: f('active').checked,
+        softstock_supplier_id: f('softstock_supplier_id').value ? +f('softstock_supplier_id').value : null };
       if (!row.name) return alert('Укажите название');
       const q = tr.dataset.id === 'new' ? sb.from('poa_suppliers').insert(row) : sb.from('poa_suppliers').update(row).eq('id', tr.dataset.id);
       const { error } = await q;

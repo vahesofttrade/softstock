@@ -160,6 +160,58 @@ async function loadSuppliers(){
 async function loadDeliveries(){
   const { data } = await sb.from('deliveries').select('*, products(name,type,width_cm,ply,gsm), suppliers(name)').order('created_at',{ascending:false});
   deliveries = data||[];
+  await loadPoaTrucks();
+}
+
+// ── Фуры с доверенностью (модуль «Доверенности») ──
+let poaTrucks = [];
+async function loadPoaTrucks(){
+  const { data, error } = await sb.from('poa_log')
+    .select('id,doc_no,valid_until,full_name,vehicle_make,vehicle_plate,trailer_plate,supplier_id,supplier_name,poa_suppliers(softstock_supplier_id)')
+    .eq('status','open').order('id',{ascending:false});
+  poaTrucks = error ? [] : (data||[]);
+  if(document.getElementById('dvPoaBox')) renderPoaTrucks();
+}
+const poaNorm = v => String(v||'').toUpperCase().replace(/[^0-9A-ZА-Я]/g,'');
+function renderPoaTrucks(){
+  const box = document.getElementById('dvPoaBox'); if(!box) return;
+  const sid = document.getElementById('dv-supplier').value;
+  if(!sid){ box.classList.add('hidden'); box.innerHTML=''; return; }
+  const list = poaTrucks.filter(t => String(t.poa_suppliers?.softstock_supplier_id||'') === String(sid));
+  const cur = poaNorm(document.getElementById('dv-plate').value);
+  const today = todayISO();
+  const pendingPlates = deliveries.filter(d=>d.status==='pending').map(d=>poaNorm(d.plate_no));
+  box.classList.remove('hidden');
+  if(!list.length){
+    box.innerHTML = '<label>Фуры с доверенностью</label><div style="font-size:12.5px;color:var(--text-3)">Нет открытых доверенностей на этого поставщика. <a href="dov.html">Оформить доверенность →</a></div>';
+    return;
+  }
+  box.innerHTML = '<label>Фуры с доверенностью — нажмите, чтобы подставить госномер</label><div style="display:flex;flex-wrap:wrap;gap:8px">' +
+    list.map(t=>{
+      const on = cur && cur === poaNorm(t.vehicle_plate);
+      const expired = t.valid_until && t.valid_until < today;
+      const inDel = pendingPlates.some(p => p && p.includes(poaNorm(t.vehicle_plate)));
+      const until = t.valid_until ? t.valid_until.slice(8,10)+'.'+t.valid_until.slice(5,7) : '';
+      return `<div onclick="pickPoaTruck(${t.id})" title="Доверенность ${escHtml(t.doc_no||'')}" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--radius-sm);border:1px solid ${on?'var(--brand)':'var(--border)'};background:${on?'var(--brand-light)':'var(--surface)'};font-size:12.5px;line-height:1.35">
+        <span style="font-size:16px">🚚</span>
+        <span><b>${escHtml(t.vehicle_plate||'')}</b>${t.trailer_plate?' / '+escHtml(t.trailer_plate):''} · ${escHtml(t.vehicle_make||'')}<br>
+        <span style="color:var(--text-3)">${escHtml(t.full_name||'')} · №${escHtml(t.doc_no||'—')} · <span style="color:${expired?'var(--red)':'inherit'}">${expired?'истекла ':'до '}${until}</span>${inDel?' · <span style="color:var(--amber)">в поставках</span>':''}</span></span>
+        ${canEdit()?`<span onclick="event.stopPropagation();closePoaTruck(${t.id})" title="Убрать из списка" style="margin-left:4px;color:var(--text-3);padding:0 4px">✕</span>`:''}
+      </div>`;
+    }).join('') + '</div>';
+}
+function pickPoaTruck(id){
+  const t = poaTrucks.find(x=>x.id===id); if(!t) return;
+  document.getElementById('dv-plate').value = t.vehicle_plate || '';
+  renderPoaTrucks();
+}
+async function closePoaTruck(id){
+  const t = poaTrucks.find(x=>x.id===id); if(!t) return;
+  if(!confirm(`Убрать фуру ${t.vehicle_plate} (${t.full_name}) из списка доверенностей?`)) return;
+  const { error } = await sb.from('poa_log').update({ status:'closed', closed_at:new Date().toISOString() }).eq('id', id);
+  if(error){ toast(error.message, true); return; }
+  toast('Фура убрана из списка ✓');
+  await loadPoaTrucks();
 }
 async function loadStockLog(){
   // wide enough to cover Jan 1 of the current year, for the monthly overview
@@ -1890,6 +1942,7 @@ function clearDeliveryForm(){
   document.getElementById('dv-edit-id').value = '';
   document.getElementById('dvFormTitle').textContent = 'Add delivery';
   document.getElementById('dvSubmitBtn').textContent = '＋ Add delivery';
+  renderPoaTrucks();
 }
 
 function editDelivery(id){
@@ -1904,6 +1957,7 @@ function editDelivery(id){
   document.getElementById('dv-qty').value = d.quantity;
   document.getElementById('dv-plate').value = d.plate_no || '';
   document.getElementById('dv-date').value = d.expected_date || '';
+  renderPoaTrucks();
   document.getElementById('dvFormTitle').textContent = '✏️ Редактирование поставки';
   document.getElementById('dvSubmitBtn').textContent = '💾 Сохранить изменения';
   if(d.status==='arrived') document.getElementById('dvHint').textContent = '⚠️ Поставка уже получена: изменение количества не меняет остаток на складе — при необходимости поправьте его через Stock Entry.';
