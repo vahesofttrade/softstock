@@ -170,15 +170,23 @@ async function loadPoaTrucks(){
     .select('id,doc_no,valid_until,full_name,vehicle_make,vehicle_plate,trailer_plate,supplier_id,supplier_name,poa_suppliers(softstock_supplier_id)')
     .eq('status','open').order('id',{ascending:false});
   poaTrucks = error ? [] : (data||[]);
-  if(document.getElementById('dvPoaBox')) renderPoaTrucks();
+  renderAllPoa();
 }
 const poaNorm = v => String(v||'').toUpperCase().replace(/[^0-9A-ZА-Я]/g,'');
-function renderPoaTrucks(){
-  const box = document.getElementById('dvPoaBox'); if(!box) return;
-  const sid = document.getElementById('dv-supplier').value;
-  if(!sid){ box.classList.add('hidden'); box.innerHTML=''; return; }
+// где показывается список фур: форма Deliveries, сканер инвойсов, редактирование машины
+const POA_TARGETS = {
+  dv: { sup:'dv-supplier',            plate:'dv-plate',           box:'dvPoaBox' },
+  sc: { sup:'scannerGlobalSupplier',  plate:'scannerGlobalPlate', box:'scannerPoaBox', after:()=>scannerApplyGlobal() },
+  tr: { sup:'trk-supplier',           plate:'trk-plate',          box:'trkPoaBox' },
+};
+function renderPoaTrucks(target='dv'){
+  const T = POA_TARGETS[target];
+  const box = document.getElementById(T.box), supEl = document.getElementById(T.sup), plateEl = document.getElementById(T.plate);
+  if(!box || !supEl) return;
+  const sid = supEl.value;
+  if(!sid || sid==='__keep'){ box.classList.add('hidden'); box.innerHTML=''; return; }
   const list = poaTrucks.filter(t => String(t.poa_suppliers?.softstock_supplier_id||'') === String(sid));
-  const cur = poaNorm(document.getElementById('dv-plate').value);
+  const cur = poaNorm(plateEl?.value);
   const today = todayISO();
   const pendingPlates = deliveries.filter(d=>d.status==='pending').map(d=>poaNorm(d.plate_no));
   box.classList.remove('hidden');
@@ -192,7 +200,7 @@ function renderPoaTrucks(){
       const expired = t.valid_until && t.valid_until < today;
       const inDel = pendingPlates.some(p => p && p.includes(poaNorm(t.vehicle_plate)));
       const until = t.valid_until ? t.valid_until.slice(8,10)+'.'+t.valid_until.slice(5,7) : '';
-      return `<div onclick="pickPoaTruck(${t.id})" title="Доверенность ${escHtml(t.doc_no||'')}" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--radius-sm);border:1px solid ${on?'var(--brand)':'var(--border)'};background:${on?'var(--brand-light)':'var(--surface)'};font-size:12.5px;line-height:1.35">
+      return `<div onclick="pickPoaTruck(${t.id},'${target}')" title="Доверенность ${escHtml(t.doc_no||'')}" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--radius-sm);border:1px solid ${on?'var(--brand)':'var(--border)'};background:${on?'var(--brand-light)':'var(--surface)'};font-size:12.5px;line-height:1.35">
         <span style="font-size:16px">🚚</span>
         <span><b>${escHtml(t.vehicle_plate||'')}</b>${t.trailer_plate?' / '+escHtml(t.trailer_plate):''} · ${escHtml(t.vehicle_make||'')}<br>
         <span style="color:var(--text-3)">${escHtml(t.full_name||'')} · №${escHtml(t.doc_no||'—')} · <span style="color:${expired?'var(--red)':'inherit'}">${expired?'истекла ':'до '}${until}</span>${inDel?' · <span style="color:var(--amber)">в поставках</span>':''}</span></span>
@@ -200,10 +208,13 @@ function renderPoaTrucks(){
       </div>`;
     }).join('') + '</div>';
 }
-function pickPoaTruck(id){
+function renderAllPoa(){ Object.keys(POA_TARGETS).forEach(renderPoaTrucks); }
+function pickPoaTruck(id, target='dv'){
   const t = poaTrucks.find(x=>x.id===id); if(!t) return;
-  document.getElementById('dv-plate').value = t.vehicle_plate || '';
-  renderPoaTrucks();
+  const T = POA_TARGETS[target];
+  document.getElementById(T.plate).value = t.vehicle_plate || '';
+  if(T.after) T.after();
+  renderPoaTrucks(target);
 }
 async function closePoaTruck(id){
   const t = poaTrucks.find(x=>x.id===id); if(!t) return;
@@ -2083,6 +2094,112 @@ function _delItemHtml(d){
 }
 
 let delGroupIds = {};
+
+// ── Редактирование машины целиком ──
+let trk = null;
+function trkProductOpts(sel){
+  return '<option value="">— товар —</option>' + products.map(p=>`<option value="${p.id}" ${String(p.id)===String(sel)?'selected':''}>${escHtml(p.name)} — ${p.width_cm||'—'}cm · ${p.ply}ply · ${p.gsm||'—'}gsm [${escHtml(p.type)}]</option>`).join('');
+}
+function openTruckEdit(key){
+  const g = delGroupIds[key]; if(!g || !canEdit()) return;
+  const items = deliveries.filter(d=>g.ids.includes(d.id));
+  const sups = [...new Set(items.map(d=>d.supplier_id||''))];
+  const dates = [...new Set(items.map(d=>d.expected_date||''))];
+  trk = { key, mixedSup: sups.length>1,
+    rows: items.map(d=>({ id:d.id, product_id:d.product_id, quantity:d.quantity, status:d.status, del:false })) };
+  let m = document.getElementById('dvTruckModal');
+  if(!m){ m = document.createElement('div'); m.id = 'dvTruckModal'; document.body.appendChild(m);
+    m.addEventListener('click', e=>{ if(e.target===m) closeTruckEdit(); }); }
+  m.innerHTML = `<div class="fc-add-box" style="width:760px;max-width:100%;max-height:92vh;overflow-y:auto">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
+      <div style="font-size:15px;font-weight:700">✏️ Машина ${escHtml(g.truck)}</div>
+      <button class="ss-x" style="font-size:16px" onclick="closeTruckEdit()">✕</button>
+    </div>
+    <div class="form-grid">
+      <div class="form-row"><label>Поставщик</label><select id="trk-supplier" onchange="renderPoaTrucks('tr')">
+        ${trk.mixedSup?'<option value="__keep" selected>— у позиций разные, не менять —</option>':''}
+        <option value="">— без поставщика —</option>
+        ${suppliers.map(s=>`<option value="${s.id}" ${!trk.mixedSup && String(s.id)===String(sups[0])?'selected':''}>${escHtml(s.name)}</option>`).join('')}</select></div>
+      <div class="form-row"><label>Plate No.</label><input type="text" id="trk-plate" value="${escHtml(g.truck.startsWith('—')?'':g.truck)}" oninput="renderPoaTrucks('tr')"></div>
+      <div class="form-row"><label>Ожидаемая дата</label><input type="date" id="trk-date" value="${dates.length===1?dates[0]:''}" placeholder="${dates.length>1?'разные':''}"></div>
+      <div class="form-row full hidden" id="trkPoaBox"></div>
+    </div>
+    <div class="card-title" style="margin:14px 0 8px">Позиции</div>
+    <div id="trkRows"></div>
+    <button class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="trkAddRow()">＋ Добавить позицию</button>
+    <div class="auth-error" id="trkError"></div>
+    <div class="btn-row" style="justify-content:flex-end">
+      <button class="btn btn-ghost" onclick="closeTruckEdit()">Отмена</button>
+      <button class="btn btn-brand" id="trkSaveBtn" onclick="saveTruckEdit()">💾 Сохранить</button>
+    </div>
+  </div>`;
+  m.style.display = 'flex';
+  trkRenderRows();
+  renderPoaTrucks('tr');
+}
+function closeTruckEdit(){ const m = document.getElementById('dvTruckModal'); if(m) m.style.display='none'; trk = null; }
+function trkRenderRows(){
+  const host = document.getElementById('trkRows'); if(!host || !trk) return;
+  const live = trk.rows.filter(r=>!r.del);
+  const kg = live.reduce((a,r)=>a+(parseFloat(r.quantity)||0),0);
+  host.innerHTML = trk.rows.map((r,i)=> r.del ? '' : `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+      <select style="flex:1;min-width:0" ${r.status==='arrived'?'disabled':''} onchange="trk.rows[${i}].product_id=this.value">${trkProductOpts(r.product_id)}</select>
+      <input type="number" min="0" step="0.1" value="${r.quantity??''}" style="width:110px" ${r.status==='arrived'?'disabled':''} oninput="trk.rows[${i}].quantity=this.value;trkTotal()"> <span style="font-size:12px;color:var(--text-3)">кг</span>
+      ${r.status==='arrived'?'<span class="badge badge-ok" title="Уже получено: количество меняется через Stock Entry">✓ получено</span>':''}
+      <button class="btn-icon" title="Убрать позицию" onclick="trkDelRow(${i})">✕</button>
+    </div>`).join('') + `<div id="trkTotal" style="font-size:12.5px;color:var(--text-2);margin-top:6px">Итого: <b>${fmt(kg).toLocaleString()} кг</b> · ${live.length} поз.</div>`;
+}
+function trkTotal(){
+  const el = document.getElementById('trkTotal'); if(!el || !trk) return;
+  const live = trk.rows.filter(r=>!r.del);
+  el.innerHTML = `Итого: <b>${fmt(live.reduce((a,r)=>a+(parseFloat(r.quantity)||0),0)).toLocaleString()} кг</b> · ${live.length} поз.`;
+}
+function trkAddRow(){ trk.rows.push({ id:null, product_id:'', quantity:'', status:'pending', del:false }); trkRenderRows(); }
+function trkDelRow(i){
+  const r = trk.rows[i];
+  if(r.status==='arrived' && !confirm('Эта позиция уже получена. Убрать её из поставок? Остаток на складе при этом не изменится.')) return;
+  if(r.id) r.del = true; else trk.rows.splice(i,1);
+  trkRenderRows();
+}
+async function saveTruckEdit(){
+  if(!trk) return;
+  const err = document.getElementById('trkError'); err.textContent = '';
+  const supV = document.getElementById('trk-supplier').value;
+  const plate_no = document.getElementById('trk-plate').value.trim();
+  const expected_date = document.getElementById('trk-date').value || null;
+  const live = trk.rows.filter(r=>!r.del);
+  if(!live.length){ err.textContent = 'Не осталось ни одной позиции — чтобы удалить машину, используйте 🗑.'; return; }
+  for(const r of live){
+    if(r.status==='arrived') continue;
+    if(!r.product_id){ err.textContent = 'Выберите товар во всех позициях.'; return; }
+    if(!(parseFloat(r.quantity)>0)){ err.textContent = 'Укажите количество во всех позициях.'; return; }
+  }
+  const common = { plate_no };
+  if(expected_date) common.expected_date = expected_date;
+  if(supV !== '__keep') common.supplier_id = supV ? +supV : null;
+  const btn = document.getElementById('trkSaveBtn'); btn.disabled = true;
+  const errs = [];
+  for(const r of trk.rows){
+    if(r.del){
+      const { data, error } = await sb.from('deliveries').delete().eq('id', r.id).select('id');
+      if(error || !data?.length) errs.push('удаление: '+(error?.message||'нет прав'));
+    } else if(r.id){
+      const upd = { ...common };
+      if(r.status!=='arrived'){ upd.product_id = +r.product_id; upd.quantity = parseFloat(r.quantity); }
+      const { data, error } = await sb.from('deliveries').update(upd).eq('id', r.id).select('id');
+      if(error || !data?.length) errs.push('изменение: '+(error?.message||'нет прав'));
+    } else {
+      const supId = supV==='__keep' ? (deliveries.find(d=>d.id===trk.rows.find(x=>x.id)?.id)?.supplier_id ?? null) : (supV ? +supV : null);
+      const { error } = await sb.from('deliveries').insert({ product_id:+r.product_id, quantity:parseFloat(r.quantity), plate_no,
+        expected_date: expected_date || deliveries.find(d=>d.id===trk.rows.find(x=>x.id)?.id)?.expected_date || null, supplier_id: supId, status:'pending' });
+      if(error) errs.push('добавление: '+error.message);
+    }
+  }
+  btn.disabled = false;
+  if(errs.length){ err.textContent = 'Часть изменений не сохранилась: '+errs.slice(0,3).join('; '); }
+  else { toast('Машина сохранена ✓'); closeTruckEdit(); }
+  await loadDeliveries(); renderDeliveries(); renderOrders();
+}
 async function removeDeliveryGroup(key){
   const g = delGroupIds[key]; if(!g) return;
   if(!confirm(`Удалить машину «${g.truck}» целиком: ${g.ids.length} строк, ${fmt(g.kg).toLocaleString()} кг?`
@@ -2196,6 +2313,7 @@ function renderDeliveries(){
           ${pending>0?`<span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:99px;background:#FFFBEB;color:#92400e">${pending} pending</span>`:''}
           ${arrived>0?`<span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--brand-light);color:var(--brand-dark)">${arrived} arrived</span>`:''}
           ${canEdit() && pending>0 ? `<button class="btn btn-ghost btn-sm" style="padding:3px 9px;font-size:11.5px" title="Отметить все позиции машины полученными" onclick="event.stopPropagation();receiveDeliveryGroup('${key}')">✓ Получить всю машину</button>` : ''}
+          ${canEdit() ? `<button class="btn btn-ghost btn-sm" style="padding:3px 9px;font-size:11.5px" title="Изменить машину: поставщик, номер, дата, позиции" onclick="event.stopPropagation();openTruckEdit('${key}')">✏️ Изменить</button>` : ''}
           ${canEdit() ? `<button class="btn-icon" title="Удалить всю машину" onclick="event.stopPropagation();removeDeliveryGroup('${key}')">🗑</button>` : ''}
         </div>
       </div>
@@ -2490,7 +2608,7 @@ function findMatchingProduct(width, layers, gsm){
 let scannerImgData=null, scannerImgType=null, scannerLines=[];
 
 function resetScanner(){
-  scannerImgData=null; scannerImgType=null; scannerLines=[];
+  scannerImgData=null; scannerImgType=null; scannerLines=[]; scGlobal = { sup:'', plate:'', date:'' };
   document.getElementById('scannerDropZone').classList.remove('hidden');
   document.getElementById('scannerPreviewZone').classList.add('hidden');
   document.getElementById('scannerLoading').classList.add('hidden');
@@ -2539,6 +2657,7 @@ async function runScanner(){
   }
 }
 
+let scGlobal = { sup:'', plate:'', date:'' };
 function renderScannerResults(){
   const wrap = document.getElementById('scannerResults');
   wrap.classList.remove('hidden');
@@ -2552,15 +2671,17 @@ function renderScannerResults(){
     <div class="card" style="margin-bottom:14px">
       <div class="card-title" style="margin-bottom:12px">📋 Применить ко всем строкам</div>
       <div class="form-grid">
-        <div class="form-row"><label>🏭 Поставщик</label><select id="scannerGlobalSupplier" onchange="scannerApplyGlobal()"><option value="">— select supplier —</option>${suppliers.map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select></div>
-        <div class="form-row"><label>🚛 Номер машины</label><input type="text" id="scannerGlobalPlate" placeholder="e.g. 97AP560" oninput="scannerApplyGlobal()"></div>
-        <div class="form-row"><label>📅 Ожидаемая дата</label><input type="date" id="scannerGlobalDate" value="${todayISO()}"></div>
+        <div class="form-row"><label>🏭 Поставщик</label><select id="scannerGlobalSupplier" onchange="scannerApplyGlobal();renderPoaTrucks('sc')"><option value="">— select supplier —</option>${suppliers.map(s=>`<option value="${s.id}" ${String(s.id)===String(scGlobal.sup)?'selected':''}>${escHtml(s.name)}</option>`).join('')}</select></div>
+        <div class="form-row"><label>🚛 Номер машины</label><input type="text" id="scannerGlobalPlate" value="${escHtml(scGlobal.plate)}" placeholder="e.g. 97AP560" oninput="scannerApplyGlobal();renderPoaTrucks('sc')"></div>
+        <div class="form-row"><label>📅 Ожидаемая дата</label><input type="date" id="scannerGlobalDate" value="${scGlobal.date||todayISO()}" onchange="scGlobal.date=this.value"></div>
+        <div class="form-row full hidden" id="scannerPoaBox"></div>
       </div>
     </div>
     <div id="scannerLineCards">${scannerLines.map(scannerLineCardHtml).join('')}</div>
     <div class="btn-row">
       <button class="btn btn-brand" style="width:100%;justify-content:center;padding:12px" id="scannerConfirmBtn" onclick="scannerConfirm()">✅ Добавить ${selectedCount} строк в поставки</button>
     </div>`;
+  renderPoaTrucks('sc');
 }
 
 function scannerLineCardHtml(line){
@@ -2604,6 +2725,7 @@ function scannerUpdate(id, field, value){
 function scannerApplyGlobal(){
   const sup = document.getElementById('scannerGlobalSupplier').value;
   const plate = document.getElementById('scannerGlobalPlate').value;
+  scGlobal.sup = sup; scGlobal.plate = plate;
   scannerLines.forEach(l=>{ l.supplier_id=sup; l.plate=plate; });
 }
 
