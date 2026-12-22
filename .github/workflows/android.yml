@@ -35,7 +35,14 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           set -o pipefail
-          gradle --no-daemon --stacktrace assembleRelease 2>&1 | tee build.log || {
+          # до 3 попыток: Maven Central иногда отвечает «429 Too Many Requests»
+          ok=0
+          for n in 1 2 3; do
+            if gradle --no-daemon --stacktrace assembleRelease 2>&1 | tee build.log; then ok=1; break; fi
+            grep -q "429\|Too Many Requests\|Could not GET" build.log || break
+            echo "Сеть занята, повтор через 30 с…"; sleep 30
+          done
+          [ "$ok" = 1 ] || {
             # короткая выжимка ошибки — видна в сводке сборки
             msg=$(grep -E -A12 "What went wrong|error:|^e: |FAILED|Exception" build.log | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=Gradle::${msg}"
