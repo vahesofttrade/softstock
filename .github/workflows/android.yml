@@ -1,0 +1,47 @@
+# Сборка APK SoftStock для Android.
+# Запускается сама при изменениях в папке android/, или вручную: Actions → Android APK → Run workflow.
+# Готовый файл: Releases → «SoftStock для Android» → SoftStock.apk
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build APK
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk SoftStock.apk
+          gh release delete android --yes --cleanup-tag || true
+          gh release create android SoftStock.apk \
+            --title "SoftStock для Android (сборка ${{ github.run_number }})" \
+            --notes "Скачайте SoftStock.apk на телефон и установите. Приложение открывает сайт SoftStock, поэтому обновления сайта приходят сами, без новой установки." \
+            --latest

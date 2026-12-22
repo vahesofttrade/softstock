@@ -1,0 +1,38 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'am.softtrade.softstock'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'am.softtrade.softstock'
+        minSdk 24
+        targetSdk 34
+        // номер сборки ставит GitHub Actions (run_number), локально — 1
+        versionCode Integer.parseInt(System.getenv('VERSION_CODE') ?: '1')
+        versionName "1.0." + (System.getenv('VERSION_CODE') ?: '1')
+        // адрес сайта SoftStock на Netlify
+        buildConfigField 'String', 'START_URL', '"https://sensational-gingersnap-05c5cd.netlify.app/"'
+    }
+
+    buildFeatures { buildConfig true }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // подпись отладочным ключом: APK ставится на телефон без магазина
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+}
