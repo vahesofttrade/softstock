@@ -609,3 +609,7 @@ tr[data-pcard]:hover td{background:var(--brand-light)}
 .ws-bar-side .ws-tab .ws-n{margin-left:auto;background:rgba(255,255,255,.1)}
 .ws-bar-side .ws-tab.on{background:#7FDDBA;color:var(--brand-dark);border-color:#7FDDBA;font-weight:700}
 .ws-mobile{margin-left:auto;font-size:12.5px;font-weight:600;color:var(--brand-dark);background:var(--brand-light);padding:4px 10px;border-radius:99px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
+
+/* значки разделов */
+.nav-icon{font-size:15px;line-height:1;width:20px;text-align:center;filter:saturate(.9)}
+.pt-ic{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;margin-right:10px;border-radius:11px;background:var(--brand-light);font-size:20px;vertical-align:middle;position:relative;top:-2px}

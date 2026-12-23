@@ -53,29 +53,29 @@
     <div class="ws-bar ws-bar-side"></div>
 
     <div class="nav-group-label">Обзор</div>
-    <div class="nav-item active" data-pane="dashboard" onclick="showPane('dashboard')"><span class="nav-icon">◆</span>Dashboard</div>
+    <div class="nav-item active" data-pane="dashboard" onclick="showPane('dashboard')"><span class="nav-icon">📊</span>Dashboard</div>
 
     <div class="nav-group-label">Операции</div>
-    <div class="nav-item" data-pane="entry" onclick="showPane('entry')"><span class="nav-icon">＋</span>Stock Entry</div>
-    <div class="nav-item" data-pane="levels" onclick="showPane('levels')"><span class="nav-icon">▤</span>Stock Levels</div>
-    <div class="nav-item" data-pane="history" onclick="showPane('history')"><span class="nav-icon">↺</span>History</div>
+    <div class="nav-item" data-pane="entry" onclick="showPane('entry')"><span class="nav-icon">✏️</span>Stock Entry</div>
+    <div class="nav-item" data-pane="levels" onclick="showPane('levels')"><span class="nav-icon">📦</span>Stock Levels</div>
+    <div class="nav-item" data-pane="history" onclick="showPane('history')"><span class="nav-icon">🕓</span>History</div>
 
     <div class="nav-group-label">Аналитика</div>
-    <div class="nav-item" data-pane="forecast" onclick="showPane('forecast')"><span class="nav-icon">◷</span>Forecast</div>
-    <div class="nav-item" data-pane="dynamics" onclick="showPane('dynamics')"><span class="nav-icon">⇅</span>Динамика расхода</div>
-    <div class="nav-item" data-pane="orders" onclick="showPane('orders')"><span class="nav-icon">▣</span>Orders</div>
-    <div class="nav-item" data-pane="supstock" onclick="showPane('supstock')"><span class="nav-icon">⛟</span>Склад поставщика</div>
-    <div class="nav-item" data-pane="deliveries" onclick="showPane('deliveries')"><span class="nav-icon">▽</span>Deliveries</div>
-    <div class="nav-item" data-pane="shipments" onclick="showPane('shipments')"><span class="nav-icon">⚓</span>Контейнеры</div>
+    <div class="nav-item" data-pane="forecast" onclick="showPane('forecast')"><span class="nav-icon">🔮</span>Forecast</div>
+    <div class="nav-item" data-pane="dynamics" onclick="showPane('dynamics')"><span class="nav-icon">📉</span>Динамика расхода</div>
+    <div class="nav-item" data-pane="orders" onclick="showPane('orders')"><span class="nav-icon">🛒</span>Orders</div>
+    <div class="nav-item" data-pane="supstock" onclick="showPane('supstock')"><span class="nav-icon">🏭</span>Склад поставщика</div>
+    <div class="nav-item" data-pane="deliveries" onclick="showPane('deliveries')"><span class="nav-icon">🚚</span>Deliveries</div>
+    <div class="nav-item" data-pane="shipments" onclick="showPane('shipments')"><span class="nav-icon">🚢</span>Контейнеры</div>
 
     <div class="nav-group-label">Управление</div>
-    <div class="nav-item" data-pane="products" onclick="showPane('products')"><span class="nav-icon">⚙</span>Products</div>
+    <div class="nav-item" data-pane="products" onclick="showPane('products')"><span class="nav-icon">🏷️</span>Products</div>
     <div class="nav-item" data-pane="reservations" onclick="showPane('reservations')"><span class="nav-icon">📌</span>Reservations</div>
     <div class="nav-item" data-pane="scanner" onclick="showPane('scanner')"><span class="nav-icon">📷</span>Scanner</div>
-    <div class="nav-item" onclick="location.href='dov.html'"><span class="nav-icon">✉</span>Доверенности</div>
-    <div class="nav-item" data-pane="suppliers" onclick="showPane('suppliers')"><span class="nav-icon">⌂</span>Suppliers</div>
-    <div class="nav-item" data-pane="audit" onclick="showPane('audit')"><span class="nav-icon">✎</span>Журнал изменений</div>
-    <div class="nav-item" data-pane="service" onclick="showPane('service')"><span class="nav-icon">⛭</span>Сервис</div>
+    <div class="nav-item" onclick="location.href='dov.html'"><span class="nav-icon">📝</span>Доверенности</div>
+    <div class="nav-item" data-pane="suppliers" onclick="showPane('suppliers')"><span class="nav-icon">🤝</span>Suppliers</div>
+    <div class="nav-item" data-pane="audit" onclick="showPane('audit')"><span class="nav-icon">🗂️</span>Журнал изменений</div>
+    <div class="nav-item" data-pane="service" onclick="showPane('service')"><span class="nav-icon">🛠️</span>Сервис</div>
 
     <div class="sidebar-footer">
       <div class="who">Вы: <b id="whoName">—</b><br><span id="whoRole" style="opacity:.8"></span></div>
@@ -224,6 +224,7 @@
             <th>Ширина</th>
             <th>Ply</th><th>GSM</th>
             <th>Остаток (<span class="au">кг</span>)</th>
+            <th style="color:var(--amber)" title="Зарезервировано (раздел Reservations) и сколько остаётся свободно">📌 Резерв / свободно</th>
             <th style="color:var(--brand)">Ожидается (<span class="au">кг</span>)</th>
             <th style="color:#6d28d9" title="Готово на складах поставщиков (раздел «Склад поставщика»)">У поставщика (кг)</th>
             <th>30д</th>

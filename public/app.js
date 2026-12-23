@@ -240,7 +240,16 @@ function seUnitUpdate(){
   const p = products.find(x=>String(x.id)===String(document.getElementById('se-product')?.value));
   el.textContent = p ? AU(p) : AU();
 }
+// значки разделов: в меню (index.html) и перед заголовком каждой страницы
+const PANE_ICONS = {"dashboard": "📊", "entry": "✏️", "levels": "📦", "history": "🕓", "forecast": "🔮", "dynamics": "📉", "orders": "🛒", "supstock": "🏭", "deliveries": "🚚", "shipments": "🚢", "products": "🏷️", "reservations": "📌", "scanner": "📷", "dov": "📝", "suppliers": "🤝", "audit": "🗂️", "service": "🛠️"};
+function applyPaneIcons(){
+  Object.entries(PANE_ICONS).forEach(([pane, ic])=>{
+    const t = document.querySelector('#pane-'+pane+' .page-title');
+    if(t && !t.querySelector('.pt-ic')) t.insertAdjacentHTML('afterbegin', `<span class="pt-ic">${ic}</span>`);
+  });
+}
 function renderAllPanes(){
+  try{ applyPaneIcons(); }catch(e){}
   const steps = [fillTypeLists, fillProductSelects, fillSupplierSelect, renderDashboard, renderLevels, renderHistory, renderForecast,
     renderOrders, renderDeliveries, renderProducts, renderSuppliers, filterResProductDropdown, renderReservations];
   for(const f of steps){ try{ f(); }catch(e){ console.error(f.name, e); } }
@@ -1292,10 +1301,11 @@ async function editManualRate(pid){
 
 function exportLevelsCsv(){
   const rows = lvlFilteredSortedRows();
-  const header = ['Товар','Тип','Ширина','Ply','GSM','Остаток(кг)','Ожидается(кг)','30д','Расход/день','Дней'];
+  const header = ['Товар','Тип','Ширина','Ply','GSM','Ед.','Остаток','Резерв','Свободно','Ожидается','30д','Расход/день','Дней'];
   const lines = [header.join(';')];
   rows.forEach(r=>{
-    lines.push([r.p.name, r.p.type, r.p.width_cm||'', r.p.ply, r.p.gsm||'', fmt(r.balance), fmt(r.pending.qty), fmt(r.u30), fmt(r.daily), isFinite(r.days)?fmt(r.days):'∞'].join(';'));
+    const rq = reservedQtyFor(r.p.id);
+    lines.push([r.p.name, typeLabel(r.p.type), r.p.width_cm||'', r.p.ply??'', r.p.gsm||'', AU(r.p), fmt(r.balance), fmt(rq), fmt(r.balance-rq), fmt(r.pending.qty), fmt(r.u30), fmt(r.daily), isFinite(r.days)?fmt(r.days):'∞'].join(';'));
   });
   const blob = new Blob(['\ufeff'+lines.join('\n')], {type:'text/csv;charset=utf-8'});
   const url = URL.createObjectURL(blob);
@@ -1373,7 +1383,10 @@ function renderLevels(){
   const healthyCount = summaryBase.filter(r=>r.balance>=1000).length;
   document.getElementById('lvlTotalStock').innerHTML = AU()==='ед.' ? fmtMixed(summaryBase.map(r=>({p:r.p, v:r.balance}))) : fmtKgT(totalStock);
   document.getElementById('lvlTotalStock').style.fontSize = AU()==='ед.' ? '19px' : '';
-  document.getElementById('lvlTotalSub').textContent = summaryBase.length+' SKU · сброс фильтра';
+  const resTotal = summaryBase.reduce((a,r)=>a+reservedQtyFor(r.p.id),0);
+  const resN = summaryBase.filter(r=>reservedQtyFor(r.p.id)>0).length;
+  document.getElementById('lvlTotalSub').innerHTML = summaryBase.length+' SKU' +
+    (resN ? ` · <span style="color:var(--amber)">📌 в резерве ${AU()==='ед.' ? fmtMixed(summaryBase.map(r=>({p:r.p, v:reservedQtyFor(r.p.id)})).filter(x=>x.v>0)) : fmt(resTotal).toLocaleString()+' '+AU()} (${resN} поз.)</span>` : '') + ' · сброс фильтра';
   document.getElementById('lvlZeroCount').textContent = zeroCount;
   document.getElementById('lvlLowCount').textContent = lowCount;
   document.getElementById('lvlHealthyCount').textContent = healthyCount;
@@ -1404,7 +1417,7 @@ function renderLevels(){
   // ---- table ----
   const rows = lvlFilteredSortedRows();
   const tbody = document.querySelector('#levelsTable tbody');
-  if(!rows.length){ tbody.innerHTML = '<tr><td colspan="12" class="empty">Нет товаров</td></tr>'; return; }
+  if(!rows.length){ tbody.innerHTML = '<tr><td colspan="13" class="empty">Нет товаров</td></tr>'; return; }
   tbody.innerHTML = rows.map(({p,balance,daily,usedManual,u30,days,pending})=>{
     const badge = balance===0 ? '<span class="badge badge-critical" style="margin-left:6px">ZERO</span>'
                 : balance<1000 ? '<span class="badge badge-soon" style="margin-left:6px">LOW</span>' : '';
@@ -1422,6 +1435,11 @@ function renderLevels(){
       <td><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${typeLabel(p.type)}</span></td>
       <td>${p.width_cm??'—'}</td><td>${p.ply??'—'}</td><td>${p.gsm??'—'}</td>
       <td class="num" style="font-weight:600">${fmt(balance).toLocaleString()}</td>
+      ${(()=>{ const rq = reservedQtyFor(p.id); if(!(rq>0)) return '<td class="num" data-sort="0" style="color:var(--text-3)">—</td>';
+        const free = balance - rq;
+        return `<td class="num" data-sort="${rq}" title="${escHtml(resTip(p.id))}" onclick="event.stopPropagation();showPane('reservations')" style="cursor:pointer">
+          <span style="color:var(--amber);font-weight:600">📌 ${fmt(rq).toLocaleString()}</span>
+          <div style="font-size:11px;color:${free<0?'var(--red)':'var(--text-2)'}">свободно ${fmt(free).toLocaleString()}${free<0?' ⚠️':''}</div></td>`; })()}
       <td>${pendingCell}</td>
       <td class="num" data-sort="${supStockFor(p.id).total}">${supStockCellHtml(p.id)}</td>
       <td class="num" style="color:var(--text-2)">${u30>0?fmt(u30).toLocaleString():'—'}</td>
@@ -1672,13 +1690,21 @@ function renderForecast(){
           ${r.rateLabel==='manual'?`<span style="font-size:10px;color:var(--brand-dark);padding:2px 8px;background:var(--brand-light);border-radius:99px;border:1px solid var(--brand)">✏️ ручная</span>`:''}
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-          <div class="fc-box"><div class="fc-box-lbl">📦 Остаток</div><div class="fc-box-val">${fmtKgT(r.balance, p)}</div></div>
+          <div class="fc-box"><div class="fc-box-lbl">📦 Остаток</div><div class="fc-box-val">${fmtKgT(r.balance, p)}</div>${(()=>{ const rq = reservedQtyFor(p.id); if(!(rq>0)) return '';
+            const free = r.balance - rq;
+            return `<div style="font-size:10.5px;margin-top:3px;color:var(--amber)" title="${escHtml(resTip(p.id))}">📌 резерв ${fmt(rq).toLocaleString()} · <span style="color:${free<0?'var(--red)':'var(--text-2)'}">свободно ${fmt(free).toLocaleString()}</span></div>`; })()}</div>
           <div class="fc-box"><div class="fc-box-lbl">📉 В день</div><div class="fc-box-val">${r.rate>0?fmt(r.rate).toLocaleString()+' '+AU(p)+'/д':'—'}${p.manual_monthly_rate>0?`<div style="font-size:9px;color:var(--text-2)">${fmt(p.manual_monthly_rate).toLocaleString()} ${AU(p)}/мес</div>`:''}</div></div>
           <div class="fc-box"><div class="fc-box-lbl">🏁 Кончится</div><div class="fc-box-val" style="color:${s.dot}">${r.runOutDate}</div></div>
           <div class="fc-box"><div class="fc-box-lbl">🛒 Заказать до</div><div class="fc-box-val" style="color:var(--amber)">${r.orderByDate}</div></div>
         </div>
         <div style="font-size:11px;color:var(--text-2);padding:4px 0;border-top:1px solid ${s.border}">${r.urgency==='out'?'⛔ <strong>Закончился</strong> — '+(r.rate>0?'расход '+fmt(r.rate).toLocaleString()+' '+AU(p)+'/день, ':'расхода нет, но приоритет '+(r.p.priority==='high'?'High':'Medium')+' — ')+'нужен заказ':'⏱ '+(r.daysLeft==null?'<strong>норма не задана</strong>':'<strong>'+r.daysLeft+' дн.</strong> осталось')}</div>
         ${deliverySection}
+        ${(()=>{ const rs = reservationsFor(p.id); if(!rs.length) return '';
+          return `<div style="border-top:1px solid ${s.border};padding-top:6px;font-size:11px">
+            <div style="font-weight:600;color:var(--amber);margin-bottom:3px">📌 Резерв (${rs.length})</div>
+            ${rs.slice(0,3).map(x=>`<div style="display:flex;justify-content:space-between;gap:6px;color:var(--text-2)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(x.destination||x.note||'без назначения')}${x.date?` <span style="color:var(--text-3)">· ${x.date.slice(8,10)}.${x.date.slice(5,7)}</span>`:''}</span><b>${fmt(x.quantity).toLocaleString()} ${AU(p)}</b></div>`).join('')}
+            ${rs.length>3?`<div style="color:var(--text-3)">и ещё ${rs.length-3}…</div>`:''}
+          </div>`; })()}
         ${supplierSection}
       </div>`;
     }).join('');
@@ -2464,6 +2490,13 @@ async function loadReservations(){
   reservations = allReservations.filter(r=>wsOfType(r.products?.type)===curWS);
 }
 
+function reservationsFor(pid){
+  return reservations.filter(r=>r.product_id===pid && r.status==='reserved');
+}
+// ячейка/строка «резерв · свободно» для Stock Levels и Forecast
+function resTip(pid){
+  return reservationsFor(pid).map(r=>`${r.date||''} · ${fmt(r.quantity).toLocaleString()}${r.destination?' → '+r.destination:''}${r.note?' ('+r.note+')':''}`).join('\n');
+}
 function reservedQtyFor(pid){
   return reservations.filter(r=>r.product_id===pid && r.status==='reserved').reduce((s,r)=>s+Number(r.quantity||0),0);
 }
