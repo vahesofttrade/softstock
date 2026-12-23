@@ -44,10 +44,13 @@
   <div class="mobile-topbar">
     <button class="hamburger-btn" onclick="toggleSidebar()" aria-label="Меню">☰</button>
     <div class="mobile-brand">Soft<span>Stock</span></div>
+    <div class="ws-mobile" id="wsCurrent"></div>
   </div>
   <div id="sidebarOverlay" onclick="toggleSidebar(false)"></div>
   <div class="sidebar" id="appSidebar">
     <div class="brand">Soft<span>Stock</span></div>
+    <div class="nav-group-label" style="padding-top:0">Цех</div>
+    <div class="ws-bar ws-bar-side"></div>
 
     <div class="nav-group-label">Обзор</div>
     <div class="nav-item active" data-pane="dashboard" onclick="showPane('dashboard')"><span class="nav-icon">◆</span>Dashboard</div>
@@ -88,12 +91,13 @@
         <h1 class="page-title">Dashboard</h1>
         <p class="page-sub" id="dashDateSub">—</p>
       </div>
+      <div class="ws-bar ws-bar-main"></div>
 
       <div class="grid grid-4" style="margin-bottom:16px">
-        <div class="card" style="cursor:pointer" onclick="openKpiDrill('today')" title="Разбить по типам и товарам"><div class="card-title">Сегодня</div><div class="stat-num num" id="kpiToday">—</div><div class="stat-sub" id="kpiTodaySub">расход, кг · по типам ›</div></div>
+        <div class="card" style="cursor:pointer" onclick="openKpiDrill('today')" title="Разбить по типам и товарам"><div class="card-title">Сегодня</div><div class="stat-num num" id="kpiToday">—</div><div class="stat-sub" id="kpiTodaySub">расход, <span class="au">кг</span> · по типам ›</div></div>
         <div class="card" style="cursor:pointer" onclick="openKpiDrill('avgDaily')" title="Разбить по типам и товарам"><div class="card-title">Средний расход/день</div><div class="stat-num num" id="kpiAvgDaily">—</div><div class="stat-sub">за 30 дней, все типы · по типам ›</div></div>
-        <div class="card" style="cursor:pointer" onclick="openKpiDrill('mtd')" title="Разбить по типам и товарам"><div class="card-title">Расход с начала месяца</div><div class="stat-num num" id="kpiMtdUsage">—</div><div class="stat-sub" id="kpiMtdSub">кг · по типам ›</div></div>
-        <div class="card" style="cursor:pointer" onclick="openKpiDrill('lastMonth')" title="Разбить по типам и товарам"><div class="card-title">Итог за прошлый месяц</div><div class="stat-num num" id="kpiLastMonth">—</div><div class="stat-sub">кг · по типам ›</div></div>
+        <div class="card" style="cursor:pointer" onclick="openKpiDrill('mtd')" title="Разбить по типам и товарам"><div class="card-title">Расход с начала месяца</div><div class="stat-num num" id="kpiMtdUsage">—</div><div class="stat-sub"><span class="au">кг</span> · <span id="kpiMtdSub"></span> · по типам ›</div></div>
+        <div class="card" style="cursor:pointer" onclick="openKpiDrill('lastMonth')" title="Разбить по типам и товарам"><div class="card-title">Итог за прошлый месяц</div><div class="stat-num num" id="kpiLastMonth">—</div><div class="stat-sub"><span class="au">кг</span> · по типам ›</div></div>
       </div>
 
       <div class="grid grid-2" style="align-items:start;margin-bottom:16px">
@@ -152,7 +156,7 @@
       <div class="card" style="max-width:460px">
         <div class="form-row">
           <label>Товар</label>
-          <select id="se-product"></select>
+          <select id="se-product" onchange="seUnitUpdate()"></select>
         </div>
         <div class="form-row">
           <label>Операция</label>
@@ -163,7 +167,7 @@
           </select>
         </div>
         <div class="form-grid">
-          <div class="form-row"><label>Количество (кг)</label><input type="number" id="se-qty" step="0.1" min="0"></div>
+          <div class="form-row"><label>Количество (<span class="au" id="se-unit">кг</span>)</label><input type="number" id="se-qty" step="0.1" min="0"></div>
           <div class="form-row"><label>Дата</label><input type="date" id="se-date"></div>
         </div>
         <div class="form-row"><label>Примечание</label><input type="text" id="se-note" placeholder="необязательно"></div>
@@ -219,8 +223,8 @@
             <th>Тип</th>
             <th>Ширина</th>
             <th>Ply</th><th>GSM</th>
-            <th>Остаток (кг)</th>
-            <th style="color:var(--brand)">Ожидается (кг)</th>
+            <th>Остаток (<span class="au">кг</span>)</th>
+            <th style="color:var(--brand)">Ожидается (<span class="au">кг</span>)</th>
             <th style="color:#6d28d9" title="Готово на складах поставщиков (раздел «Склад поставщика»)">У поставщика (кг)</th>
             <th>30д</th>
             <th>Расход/день</th>
@@ -246,7 +250,7 @@
           <th>Дата</th>
           <th>Товар</th>
           <th>Операция</th>
-          <th>Кол-во (кг)</th>
+          <th>Кол-во (<span class="au">кг</span>)</th>
           <th>Примечание</th><th>Пользователь</th>
         </tr></thead><tbody></tbody></table>
       </div>
@@ -414,7 +418,7 @@
           <div class="form-row"><label>Width (cm)</label><input type="text" id="dv-width" readonly placeholder="Auto-filled"></div>
           <div class="form-row"><label>Ply</label><input type="text" id="dv-ply" readonly placeholder="Auto-filled"></div>
           <div class="form-row"><label>GSM</label><input type="text" id="dv-gsm" readonly placeholder="Auto-filled"></div>
-          <div class="form-row"><label>Quantity (kg)</label><input type="number" id="dv-qty" min="0" step="0.1" placeholder="e.g. 10000"></div>
+          <div class="form-row"><label>Quantity (<span class="au">кг</span>)</label><input type="number" id="dv-qty" min="0" step="0.1" placeholder="e.g. 10000"></div>
           <div class="form-row"><label>Plate No.</label><input type="text" id="dv-plate" placeholder="e.g. 97AP560" oninput="renderPoaTrucks()"></div>
           <div class="form-row full"><label>Expected date</label><input type="date" id="dv-date"></div>
           <div class="form-row full hidden" id="dvPoaBox"></div>
@@ -503,7 +507,7 @@
           <div class="form-row"><label>Width (cm)</label><input type="text" id="res-width" placeholder="auto from product"></div>
           <div class="form-row"><label>Ply</label><input type="text" id="res-ply" placeholder="auto"></div>
           <div class="form-row"><label>GSM</label><input type="text" id="res-gsm" placeholder="auto"></div>
-          <div class="form-row"><label>Quantity (kg)</label><input type="number" id="res-qty" placeholder="e.g. 5000" min="0" step="0.1"></div>
+          <div class="form-row"><label>Quantity (<span class="au">кг</span>)</label><input type="number" id="res-qty" placeholder="e.g. 5000" min="0" step="0.1"></div>
           <div class="form-row full"><label>Destination</label><input id="res-dest" list="res-dest-list" placeholder="e.g. Wet Wipes Production"><datalist id="res-dest-list"><option value="Wet Wipes Production"><option value="Facial Tissue Production"><option value="Napkins Production"><option value="Toilet Paper Production"><option value="Other"></datalist></div>
           <div class="form-row full"><label>Note</label><input id="res-note" placeholder="optional"></div>
         </div>
@@ -549,7 +553,7 @@
         <div style="padding:18px">
           <input type="hidden" id="rc-id">
           <div id="rc-info" style="background:var(--surface-2);border-radius:var(--radius-sm);padding:10px 14px;font-size:13px;margin-bottom:14px"></div>
-          <div class="form-row"><label>Verified quantity (kg)</label><input type="number" id="rc-actual" min="0" step="0.1">
+          <div class="form-row"><label>Verified quantity (<span class="au">кг</span>)</label><input type="number" id="rc-actual" min="0" step="0.1">
             <div style="font-size:11px;color:var(--text-2);margin-top:4px">Adjust if the checked amount differs from reserved. This will be deducted from stock.</div>
           </div>
           <div class="btn-row">
@@ -606,7 +610,7 @@
         <div class="form-row"><label>Название</label><input type="text" id="np-name"></div>
         <div class="form-grid">
           <div class="form-row"><label>Тип</label>
-            <select id="np-type">
+            <select id="np-type" onchange="npTypeChanged()">
               <option value="Napkins">Napkins</option>
               <option value="Facial Tissue">Facial Tissue</option>
               <option value="Toilet Paper">Toilet Paper</option>
@@ -618,11 +622,14 @@
           </div>
           <div class="form-row"><label>Цель запаса (мес.)</label><input type="number" id="np-target" value="2" step="0.5" min="0"></div>
         </div>
+        <div id="np-roll">
         <div class="form-grid">
           <div class="form-row"><label>Ширина (см)</label><input type="number" id="np-width" step="0.1"></div>
           <div class="form-row"><label>Ply</label><input type="number" id="np-ply" value="1" min="1" step="1"></div>
         </div>
         <div class="form-row" style="max-width:150px"><label>GSM</label><input type="number" id="np-gsm" step="0.1"></div>
+        </div>
+        <div class="form-row" id="np-unit-hint" style="display:none;font-size:12.5px;color:var(--text-2)"></div>
         <div class="btn-row">
           <button class="btn btn-brand" onclick="submitProduct()">＋ Добавить товар</button>
         </div>
@@ -640,7 +647,7 @@
           <th>Ply</th><th>GSM</th>
           <th>Balance</th>
           <th>Weighted Daily</th>
-          <th>Manual Monthly (kg)</th>
+          <th>Manual Monthly (<span class="au">кг</span>)</th>
           <th>Manual Daily</th><th>Priority</th><th>Composition</th><th>Group</th><th class="actions-col nosort">Action</th>
         </tr></thead><tbody></tbody></table>
       </div>
@@ -938,7 +945,7 @@
         <div id="pcDyn"></div>
         <div class="pc-ana-kpis" id="pcAnaKpis"></div>
         <div class="pc-ana-head">
-          <div class="pc-chart-title">Приход и расход, кг</div>
+          <div class="pc-chart-title">Приход и расход, <span class="au-pc">кг</span></div>
           <div class="pill-row" style="margin:0" id="pcGranBar">
             <span class="pill" data-gran="month" onclick="setPcGran('month')">По месяцам</span>
             <span class="pill" data-gran="week" onclick="setPcGran('week')">По неделям</span>
@@ -946,7 +953,7 @@
           </div>
         </div>
         <div class="pc-chart" style="height:230px"><canvas id="pcFlowChart"></canvas></div>
-        <div class="pc-chart-title" style="margin-top:14px">Остаток на конец периода, кг</div>
+        <div class="pc-chart-title" style="margin-top:14px">Остаток на конец периода, <span class="au-pc">кг</span></div>
         <div class="pc-chart" style="height:150px"><canvas id="pcBalChart"></canvas></div>
         <div class="pc-note" id="pcBalNote"></div>
         <div class="pc-chart-title" style="margin-top:14px">Таблица по периодам</div>
@@ -964,11 +971,11 @@
       </div>
       <div class="pc-grid4">
         <div class="form-row"><label>Приоритет</label><select id="pc-priority"><option value="">— нет</option><option value="high">🔴 High</option><option value="medium">🟠 Medium</option><option value="low">⚪ Low</option></select></div>
-        <div class="form-row"><label>Ручная норма (кг/мес)</label><input type="number" id="pc-manual" step="10" min="0" placeholder="напр. 3000"></div>
+        <div class="form-row"><label>Ручная норма (<span class="au-pc">кг</span>/мес)</label><input type="number" id="pc-manual" step="10" min="0" placeholder="напр. 3000"></div>
         <div class="form-row"><label>Цель запаса (мес.)</label><input type="number" id="pc-target" step="0.5" min="0"></div>
         <div class="form-row"><label>Состав (PES/VIS)</label><input type="text" id="pc-comp" placeholder="30/70"></div>
       </div>
-      <div class="form-row"><label>Остаток на складе (кг) — при изменении в историю запишется корректировка</label><input type="number" id="pc-balance" step="0.1" min="0"></div>
+      <div class="form-row"><label>Остаток на складе (<span class="au-pc">кг</span>) — при изменении в историю запишется корректировка</label><input type="number" id="pc-balance" step="0.1" min="0"></div>
       <div class="auth-error" id="pcError"></div>
       </div>
 

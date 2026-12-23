@@ -3,11 +3,86 @@
 // ============================================================
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-const TYPES = ['Napkins','Facial Tissue','Toilet Paper','Towels','Dispenser','Spunlace','Other'];
+let TYPES = ['Napkins','Facial Tissue','Toilet Paper','Towels','Dispenser','Other'];
 const TYPE_COLOR = {
   'Napkins':'#3b82f6','Facial Tissue':'#8b5cf6','Toilet Paper':'#f59e0b',
   'Towels':'#0F6E56','Dispenser':'#f97316','Spunlace':'#06b6d4','Other':'#6b7280'
 };
+
+// ── Цеха ──
+// Справочник берётся из таблиц workshops и material_types (migration_workshops.sql);
+// пока их нет — используется этот запасной вариант.
+let WORKSHOPS = [
+  { code:'paper',    name:'Бумажный цех',         icon:'📄', sort:1 },
+  { code:'wetwipes', name:'Цех влажных салфеток', icon:'💧', sort:2 },
+];
+let MTYPES = {
+  'Napkins':{workshop:'paper',unit:'кг',sort:1}, 'Facial Tissue':{workshop:'paper',unit:'кг',sort:2},
+  'Toilet Paper':{workshop:'paper',unit:'кг',sort:3}, 'Towels':{workshop:'paper',unit:'кг',sort:4},
+  'Dispenser':{workshop:'paper',unit:'кг',sort:5}, 'Other':{workshop:'paper',unit:'кг',sort:9},
+  'Spunlace':{workshop:'wetwipes',unit:'кг',sort:1},
+};
+const PAPER_LIKE = new Set(['Napkins','Facial Tissue','Toilet Paper','Towels','Dispenser','Spunlace','Other']);
+let curWS = (()=>{ try{ return localStorage.getItem('ss_ws') || 'paper'; }catch(e){ return 'paper'; } })();
+let allProducts = [], allStockLog = [], allDeliveries = [], allReservations = [];
+
+async function loadWorkshops(){
+  const [w, t] = await Promise.all([
+    sb.from('workshops').select('*').order('sort'),
+    sb.from('material_types').select('*').order('sort'),
+  ]);
+  if(!w.error && w.data?.length) WORKSHOPS = w.data;
+  if(!t.error && t.data?.length){
+    MTYPES = {};
+    t.data.forEach(r=>{ MTYPES[r.type] = { workshop:r.workshop, unit:r.unit||'кг', label:r.label, sort:r.sort };
+      if(r.color) TYPE_COLOR[r.type] = r.color; });
+  }
+  if(!WORKSHOPS.some(x=>x.code===curWS)) curWS = WORKSHOPS[0].code;
+  computeWsTypes();
+}
+const wsOfType = t => (MTYPES[t]||{}).workshop || 'paper';
+// единица измерения: по товару / типу; без аргумента — общая единица цеха ('кг', или 'ед.' если в цехе разные)
+function AU(x){
+  if(x){ const t = typeof x==='string' ? x : x.type; return (MTYPES[t]||{}).unit || 'кг'; }
+  const units = new Set(TYPES.map(t=>(MTYPES[t]||{}).unit||'кг'));
+  return units.size===1 ? [...units][0] : 'ед.';
+}
+// название типа для экрана (Лосьон, Крышки...), для бумаги — как раньше
+const typeLabel = t => (MTYPES[t]||{}).label || t;
+// бумажная спецификация (ширина·слои·плотность) — только для рулонного сырья
+const isRoll = p => PAPER_LIKE.has(p.type) || p.width_cm!=null || p.gsm!=null;
+function pSpec(p){ return isRoll(p) ? `${p.width_cm||'—'}·${p.ply??'—'}пл·${p.gsm||'—'}` : ''; }
+function pSpecOpt(p){ return isRoll(p) ? ` — ${p.width_cm||'—'}cm · ${p.ply??'—'}ply · ${p.gsm||'—'}gsm` : ` — ${typeLabel(p.type)}, ${AU(p)}`; }
+function computeWsTypes(){
+  TYPES = Object.keys(MTYPES).filter(t=>wsOfType(t)===curWS).sort((a,b)=>(MTYPES[a].sort||0)-(MTYPES[b].sort||0));
+  if(!TYPES.length) TYPES = ['Other'];
+  ORDER_TYPES = TYPES.filter(t=>t!=='Other');
+}
+function applyWorkshopScope(){
+  products = allProducts.filter(p=>wsOfType(p.type)===curWS);
+  const ids = new Set(products.map(p=>p.id));
+  stockLog = allStockLog.filter(r=>ids.has(r.product_id));
+  deliveries = allDeliveries.filter(d=>ids.has(d.product_id));
+  reservations = allReservations.filter(r=>ids.has(r.product_id));
+}
+function renderWorkshopBar(){
+  const html = WORKSHOPS.map(w=>{
+    const n = allProducts.filter(p=>wsOfType(p.type)===w.code).length;
+    return `<button class="ws-tab ${w.code===curWS?'on':''}" onclick="switchWorkshop('${w.code}')">${w.icon?w.icon+' ':''}${escHtml(w.name)}<span class="ws-n">${n}</span></button>`;
+  }).join('');
+  document.querySelectorAll('.ws-bar').forEach(el=>el.innerHTML = html);
+  const cur = WORKSHOPS.find(w=>w.code===curWS);
+  const lbl = document.getElementById('wsCurrent'); if(lbl && cur) lbl.textContent = (cur.icon?cur.icon+' ':'')+cur.name;
+}
+function switchWorkshop(code){
+  if(code===curWS) return;
+  curWS = code; try{ localStorage.setItem('ss_ws', code); }catch(e){}
+  computeWsTypes();
+  applyWorkshopScope();
+  levelsTypeFilter = '';
+  renderWorkshopBar();
+  renderAllPanes();
+}
 
 let me = null;          // { id, email }
 let myProfile = null;   // { full_name, role }
@@ -15,6 +90,7 @@ let products = [];
 let stockLog = [];      // last 60 days, joined with product name client-side
 let suppliers = [];
 let deliveries = [];
+let reservations = [];
 let levelsTypeFilter = '';
 
 // ---------------------------------------------------------------
@@ -127,31 +203,58 @@ function toggleSidebar(force){
 // DATA LOADING
 // ---------------------------------------------------------------
 async function refreshAll(){
+  await loadWorkshops();
   await Promise.all([loadProducts(), loadSuppliers(), loadDeliveries(), loadStockLog(), loadReservations(), loadProfileNames(), loadSupStock()]);
   // после загрузки крупных отгрузок пересчитываем расход (они исключаются из среднего)
   loadDynamics(true).then(()=>{ if(dynLarge && dynLarge.length){ try{ renderLevels(); renderForecast(); renderDashboard(); }catch(e){} } try{ renderOrders(); }catch(e){} });
-  fillProductSelects();
-  fillSupplierSelect();
-  renderDashboard();
-  renderLevels();
-  renderHistory();
-  renderForecast();
-  renderOrders();
-  renderDeliveries();
-  renderProducts();
-  renderSuppliers();
-  filterResProductDropdown();
-  renderReservations();
+  applyWorkshopScope();
+  renderWorkshopBar();
+  renderAllPanes();
   document.getElementById('se-date').value = todayISO();
   document.getElementById('lvlAsOf').value = todayISO();
   document.getElementById('dv-date').value = todayISO();
   document.getElementById('res-date').value = todayISO();
 }
 
+// списки типов на страницах — по текущему цеху
+function fillTypeLists(){
+  const opts = TYPES.map(t=>`<option value="${t}">${escHtml(typeLabel(t))}</option>`).join('');
+  const set = (id, first) => { const el = document.getElementById(id); if(!el) return; const v = el.value;
+    el.innerHTML = (first!=null ? `<option value="">${first}</option>` : '') + opts;
+    if([...el.options].some(o=>o.value===v)) el.value = v; };
+  set('dv-type-filter', '— all types —');
+  set('res-type-filter', '— all —');
+  set('np-type', null);
+  try{ npTypeChanged(); }catch(e){}
+  const fb = document.getElementById('forecastFilterBar');
+  if(fb){
+    if(forecastTypeFilterState && !TYPES.includes(forecastTypeFilterState)) forecastTypeFilterState = '';
+    fb.innerHTML = ['',...TYPES.filter(t=>t!=='Other')].map(t=>`<button class="filter-btn${forecastTypeFilterState===t?' active':''}" onclick="setForecastFilter('${t}',this)">${t?escHtml(typeLabel(t)):'Все'}</button>`).join('');
+  }
+  if(typeof orderTypeFilterState!=='undefined' && orderTypeFilterState && !ORDER_TYPES.includes(orderTypeFilterState)) orderTypeFilterState = '';
+  if(typeof productsTypeFilter!=='undefined' && productsTypeFilter && !TYPES.includes(productsTypeFilter)) productsTypeFilter = '';
+}
+
+function seUnitUpdate(){
+  const el = document.getElementById('se-unit'); if(!el) return;
+  const p = products.find(x=>String(x.id)===String(document.getElementById('se-product')?.value));
+  el.textContent = p ? AU(p) : AU();
+}
+function renderAllPanes(){
+  const steps = [fillTypeLists, fillProductSelects, fillSupplierSelect, renderDashboard, renderLevels, renderHistory, renderForecast,
+    renderOrders, renderDeliveries, renderProducts, renderSuppliers, filterResProductDropdown, renderReservations];
+  for(const f of steps){ try{ f(); }catch(e){ console.error(f.name, e); } }
+  document.querySelectorAll('.au').forEach(e=>e.textContent = AU());
+  try{ seUnitUpdate(); }catch(e){}
+  try{ if(document.getElementById('pane-supstock')?.classList.contains('active')) renderSupStock(false); }catch(e){}
+  try{ if(document.getElementById('pane-dynamics')?.classList.contains('active')) renderDynamics(); }catch(e){}
+}
+
 async function loadProducts(){
   const { data, error } = await sb.from('products').select('*').order('type').order('name');
   if(error){ toast('Ошибка загрузки товаров: '+error.message, true); return; }
-  products = (data||[]).sort(productOrderCmp);
+  allProducts = (data||[]).sort(productOrderCmp);
+  products = allProducts.filter(p=>wsOfType(p.type)===curWS);
 }
 async function loadSuppliers(){
   const { data } = await sb.from('suppliers').select('*').order('name');
@@ -159,7 +262,8 @@ async function loadSuppliers(){
 }
 async function loadDeliveries(){
   const { data } = await sb.from('deliveries').select('*, products(name,type,width_cm,ply,gsm), suppliers(name)').order('created_at',{ascending:false});
-  deliveries = data||[];
+  allDeliveries = data||[];
+  deliveries = allDeliveries.filter(d=>wsOfType(d.products?.type)===curWS);
   await loadPoaTrucks();
 }
 
@@ -241,7 +345,8 @@ async function loadStockLog(){
     all.push(...(data||[]));
     if(!data || data.length < PAGE) break;
   }
-  stockLog = all;
+  allStockLog = all;
+  stockLog = all.filter(r=>wsOfType(r.products?.type)===curWS);
 }
 
 // ---------------------------------------------------------------
@@ -251,11 +356,18 @@ function todayISO(){ return new Date().toISOString().slice(0,10); }
 function daysAgoISO(n){ const d=new Date(); d.setDate(d.getDate()-n); return d.toISOString().slice(0,10); }
 function firstOfMonthISO(){ const d=new Date(); d.setDate(1); return d.toISOString().slice(0,10); }
 function fmt(n){ return Math.round((n||0)*10)/10; }
+// сумма остатков в цехе с разными единицами: «40 л · 2 000 шт · 800 кг»
+function fmtMixed(rows){   // rows: [{p, v}]
+  const u = {};
+  rows.forEach(({p,v})=>{ const k = AU(p); u[k] = (u[k]||0) + (Number(v)||0); });
+  const parts = Object.entries(u).map(([k,v])=>fmt(v).toLocaleString()+' '+k);
+  return parts.length ? parts.join(' · ') : '0';
+}
 // Formats a kg quantity, adding a tonnes hint for large totals: "12,345.6 кг (12.3 т)"
-function fmtKgT(kg){
-  const v = fmt(kg);
-  const txt = v.toLocaleString()+' кг';
-  return Math.abs(v)>=1000 ? txt+' <span style="opacity:.65;font-weight:400">('+(v/1000).toLocaleString(undefined,{maximumFractionDigits:2})+' т)</span>' : txt;
+function fmtKgT(kg, x){
+  const v = fmt(kg), u = AU(x);
+  const txt = v.toLocaleString()+' '+u;
+  return u==='кг' && Math.abs(v)>=1000 ? txt+' <span style="opacity:.65;font-weight:400">('+(v/1000).toLocaleString(undefined,{maximumFractionDigits:2})+' т)</span>' : txt;
 }
 function toast(msg, isError){
   const el = document.createElement('div');
@@ -276,10 +388,10 @@ function productOrderCmp(a, b){
     || String(a.name||'').localeCompare(String(b.name||''))
     || String(a.type||'').localeCompare(String(b.type||''));
 }
-function productLabel(p){ return p.name+' · '+(p.width_cm||'—')+'cm·'+p.ply+'ply·'+(p.gsm||'—')+'gsm'; }
+function productLabel(p){ return isRoll(p) ? p.name+' · '+(p.width_cm||'—')+'cm·'+(p.ply??'—')+'ply·'+(p.gsm||'—')+'gsm' : p.name+' · '+typeLabel(p.type); }
 
 function fillProductSelects(){
-  const opts = products.map(p=>`<option value="${p.id}">${productLabel(p)} [${p.type}]</option>`).join('');
+  const opts = products.map(p=>`<option value="${p.id}">${productLabel(p)}${isRoll(p)?` [${p.type}]`:` (${AU(p)})`}</option>`).join('');
   document.getElementById('se-product').innerHTML = opts || '<option value="">— нет товаров —</option>';
   filterDeliveryProductDropdown();
 }
@@ -294,7 +406,7 @@ function filterDeliveryProductDropdown(){
   const sel = document.getElementById('dv-product');
   const list = typeFilter ? products.filter(p=>p.type===typeFilter) : products;
   sel.innerHTML = '<option value="">— select product —</option>' +
-    list.map(p=>`<option value="${p.id}">${p.name} — ${p.width_cm||'—'}cm · ${p.ply}ply · ${p.gsm||'—'}gsm</option>`).join('');
+    list.map(p=>`<option value="${p.id}">${p.name}${pSpecOpt(p)}</option>`).join('');
   ['dv-width','dv-ply','dv-gsm'].forEach(id=>document.getElementById(id).value='');
 }
 function onDeliveryProductSelect(){
@@ -461,7 +573,23 @@ function renderDashboard(){
   document.getElementById('kpiAvgDaily').textContent = fmt(monthAvg.avg).toLocaleString();
   document.getElementById('kpiMtdUsage').textContent = fmt(totalMtd).toLocaleString();
   document.getElementById('kpiMtdSub').textContent = 'с ' + firstOfMonthISO();
+  document.querySelectorAll('.au').forEach(e=>e.textContent = AU());
   document.getElementById('kpiLastMonth').textContent = fmt(lastMonthTotal).toLocaleString();
+  // в цехе с разными единицами (л, шт, кг) общие суммы не складываем — показываем по каждой единице
+  if(AU()==='ед.'){
+    const byUnit = (pidTotals, div=1) => {
+      const u = {};
+      Object.entries(pidTotals).forEach(([pid,v])=>{ const pr = products.find(x=>x.id==pid); if(!pr) return; const k = AU(pr); u[k] = (u[k]||0) + v/div; });
+      const parts = Object.entries(u).filter(([,v])=>v>0).map(([k,v])=>fmt(v).toLocaleString()+' '+k);
+      return parts.length ? parts.join(' · ') : '0';
+    };
+    const logTotals = (f) => { const o = {}; stockLog.forEach(r=>{ if(r.operation==='deduct' && f(r)) o[r.product_id] = (o[r.product_id]||0) + Number(r.quantity); }); return o; };
+    const setK = (id, txt) => { const el = document.getElementById(id); el.textContent = txt; el.style.fontSize = txt.length>14 ? '19px' : ''; };
+    setK('kpiToday', byUnit(logTotals(r=>r.date===todayISO())));
+    setK('kpiAvgDaily', byUnit(windowTotalsByProduct(30,0), 30));
+    setK('kpiMtdUsage', byUnit(mtdByProd));
+    setK('kpiLastMonth', byUnit(logTotals(r=>r.date>=lmStart && r.date<lmEnd)));
+  } else ['kpiToday','kpiAvgDaily','kpiMtdUsage','kpiLastMonth'].forEach(id=>{ document.getElementById(id).style.fontSize=''; });
 
   renderChartByType();
   renderTop10(windowTotalsByProduct(30,0));
@@ -507,7 +635,7 @@ function renderChartByType(){
     options: {
       onClick:(evt, els)=>{ if(els.length){ ceShowProducts(labels[els[0].index]); } },
       onHover:(evt, els)=>{ evt.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
-      plugins:{ legend:{display:false}, tooltip:{callbacks:{label:c=>c.parsed.y.toLocaleString()+' кг/день — нажмите для товаров'}} },
+      plugins:{ legend:{display:false}, tooltip:{callbacks:{label:c=>c.parsed.y.toLocaleString()+' '+AU(labels[c.dataIndex])+'/день — нажмите для товаров'}} },
       scales:{ y:{ beginAtZero:true, grid:{color:'#EEF0ED'} }, x:{ grid:{display:false} } },
       maintainAspectRatio:false
     }
@@ -524,7 +652,7 @@ function ceShowProducts(type){
   if(!prods.length){ document.getElementById('ceChartWrap').innerHTML = '<div class="empty">Нет товаров с расходом в '+type+'</div>'; return; }
   const h = Math.max(220, Math.min(560, prods.length*30+60));
   const ctx = ceCanvas(h);
-  const labels = prods.map(x=>x.p.name+' '+(x.p.width_cm||'—')+'см/'+x.p.ply+'сл/'+(x.p.gsm||'—')+'гсм');
+  const labels = prods.map(x=>x.p.name+(isRoll(x.p)?' '+(x.p.width_cm||'—')+'см/'+(x.p.ply??'—')+'сл/'+(x.p.gsm||'—')+'гсм':''));
   chartByTypeInst = new Chart(ctx, {
     type:'bar',
     data:{ labels, datasets:[{ data: prods.map(x=>fmt(x.v)), backgroundColor:c, borderRadius:4 }] },
@@ -532,7 +660,7 @@ function ceShowProducts(type){
       indexAxis:'y',
       onClick:(evt, els)=>{ if(els.length){ ceShowProductDetail(ceProdList[els[0].index].p); } },
       onHover:(evt, els)=>{ evt.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
-      plugins:{ legend:{display:false}, tooltip:{callbacks:{label:c2=>c2.parsed.x.toLocaleString()+' кг/день — нажмите для истории'}} },
+      plugins:{ legend:{display:false}, tooltip:{callbacks:{label:c2=>c2.parsed.x.toLocaleString()+' '+AU()+'/день — нажмите для истории'}} },
       scales:{ x:{ beginAtZero:true, grid:{color:'#EEF0ED'} }, y:{ grid:{display:false} } },
       maintainAspectRatio:false
     }
@@ -543,7 +671,7 @@ const ceDailyCache = {};
 function ceShowProductDetail(p){
   ceLevel = 2;
   const c = TYPE_COLOR[p.type]||TYPE_COLOR.Other;
-  ceSetHeader('📈 '+p.name+' '+(p.width_cm||'—')+'см · '+p.ply+'сл · '+(p.gsm||'—')+'гсм — 30 дней',
+  ceSetHeader('📈 '+p.name+(isRoll(p)?' '+(p.width_cm||'—')+'см · '+(p.ply??'—')+'сл · '+(p.gsm||'—')+'гсм':'')+' — 30 дней',
     'Все типы → '+p.type+' → '+p.name+' · дневной расход (м)', true);
   const key = p.id;
   const draw = (days)=>{
@@ -555,7 +683,7 @@ function ceShowProductDetail(p){
     chartByTypeInst = new Chart(ctx, {
       data:{ labels: days.map(d=>d.date.slice(5)), datasets:[
         { type:'bar', label:'Расход', data: vals, backgroundColor:c, borderRadius:3 },
-        { type:'line', label:'Среднее '+fmt(avg).toLocaleString()+' кг/д', data: days.map(()=>Math.round(avg)), borderColor:'#D98F2B', borderDash:[5,4], pointRadius:0, borderWidth:1.5 }
+        { type:'line', label:'Среднее '+fmt(avg).toLocaleString()+' '+AU()+'/д', data: days.map(()=>Math.round(avg)), borderColor:'#D98F2B', borderDash:[5,4], pointRadius:0, borderWidth:1.5 }
       ]},
       options:{ plugins:{ legend:{display:true, labels:{boxWidth:10,font:{size:11}}} },
         scales:{ y:{ beginAtZero:true, grid:{color:'#EEF0ED'} }, x:{ grid:{display:false} } },
@@ -587,10 +715,10 @@ function openProductInExplorer(pid){
 
 // ---------- KPI drill-down modal: metric -> types -> products ----------
 const KPI_META = {
-  today:     { title:'📅 Сегодня', unit:'кг',     crumb:'расход сегодня, по типам' },
-  avgDaily:  { title:'📈 Средний расход/день', unit:'кг/день', crumb:'за 30 дней, по типам' },
-  mtd:       { title:'📦 Расход с начала месяца', unit:'кг', crumb:'с начала месяца, по типам' },
-  lastMonth: { title:'📦 Итог за прошлый месяц', unit:'кг', crumb:'предыдущий календарный месяц, по типам' }
+  today:     { title:'📅 Сегодня', get unit(){ return AU(); },     crumb:'расход сегодня, по типам' },
+  avgDaily:  { title:'📈 Средний расход/день', get unit(){ return AU()+'/день'; }, crumb:'за 30 дней, по типам' },
+  mtd:       { title:'📦 Расход с начала месяца', get unit(){ return AU(); }, crumb:'с начала месяца, по типам' },
+  lastMonth: { title:'📦 Итог за прошлый месяц', get unit(){ return AU(); }, crumb:'предыдущий календарный месяц, по типам' }
 };
 
 function kpiByProductMap(metric){
@@ -644,7 +772,7 @@ function kpiDrillTypes(){
       const c = TYPE_COLOR[type]||TYPE_COLOR.Other;
       const pct = Math.round(v/total*100);
       return `<div class="type-row" style="--c:${c}" onclick="kpiDrillProducts('${type}')">
-        <div class="type-row-head"><span class="type-name">${type}</span>
+        <div class="type-row-head"><span class="type-name">${escHtml(typeLabel(type))}</span>
         <span><span class="type-val num">${fmt(v).toLocaleString()} ${meta.unit}</span><span class="type-pct">${pct}%</span></span></div>
         <div class="type-bar-track"><div class="type-bar-fill" style="width:${pct}%"></div></div>
       </div>`;
@@ -668,7 +796,7 @@ function kpiDrillProducts(type){
     const pct = Math.round(v/total*100);
     return `<div class="type-row" style="--c:${c}" onclick="openProductInExplorer(${p.id})" title="Открыть историю ${p.name} за 30 дней">
       <div class="type-row-head" style="font-size:12.5px">
-        <span>${p.name} <span style="color:var(--text-3)">${p.width_cm||'—'}·${p.ply}пл·${p.gsm||'—'}</span></span>
+        <span>${p.name} <span style="color:var(--text-3)">${pSpec(p)}</span></span>
         <span class="num" style="font-weight:600">${fmt(v).toLocaleString()} ${meta.unit}</span>
       </div>
       <div class="type-bar-track" style="height:4px;margin-top:5px"><div class="type-bar-fill" style="width:${pct}%"></div></div>
@@ -715,13 +843,13 @@ function dayDrillTypes(){
   const body = document.getElementById('kpiDrillBody');
   if(!entries.length){ body.innerHTML = '<div class="empty">Нет расхода за этот день</div>'; return; }
   const total = entries.reduce((s,[,v])=>s+v,0);
-  body.innerHTML = `<div style="font-size:12px;color:var(--text-3);margin-bottom:12px">Всего: <b style="color:var(--text)">${fmt(total).toLocaleString()} кг</b></div>` +
+  body.innerHTML = `<div style="font-size:12px;color:var(--text-3);margin-bottom:12px">Всего: <b style="color:var(--text)">${fmt(total).toLocaleString()} ${AU()}</b></div>` +
     entries.map(([type,v])=>{
       const c = TYPE_COLOR[type]||TYPE_COLOR.Other;
       const pct = Math.round(v/total*100);
       return `<div class="type-row" style="--c:${c}" onclick="dayDrillProducts('${type}')">
-        <div class="type-row-head"><span class="type-name">${type}</span>
-        <span><span class="type-val num">${fmt(v).toLocaleString()} кг</span><span class="type-pct">${pct}%</span></span></div>
+        <div class="type-row-head"><span class="type-name">${escHtml(typeLabel(type))}</span>
+        <span><span class="type-val num">${fmt(v).toLocaleString()} ${AU(type)}</span><span class="type-pct">${pct}%</span></span></div>
         <div class="type-bar-track"><div class="type-bar-fill" style="width:${pct}%"></div></div>
       </div>`;
     }).join('');
@@ -745,8 +873,8 @@ function dayDrillProducts(type){
     const pct = Math.round(v/total*100);
     return `<div class="type-row" style="--c:${c}" onclick="openProductInExplorer(${p.id})" title="Открыть историю ${p.name} за 30 дней">
       <div class="type-row-head" style="font-size:12.5px">
-        <span>${p.name} <span style="color:var(--text-3)">${p.width_cm||'—'}·${p.ply}пл·${p.gsm||'—'}</span></span>
-        <span class="num" style="font-weight:600">${fmt(v).toLocaleString()} кг</span>
+        <span>${p.name} <span style="color:var(--text-3)">${pSpec(p)}</span></span>
+        <span class="num" style="font-weight:600">${fmt(v).toLocaleString()} ${AU(p)}</span>
       </div>
       <div class="type-bar-track" style="height:4px;margin-top:5px"><div class="type-bar-fill" style="width:${pct}%"></div></div>
     </div>`;
@@ -791,7 +919,7 @@ function renderTop10(totals){
     const pct = Math.round(v/max*100);
     return `<div class="type-row" style="--c:${TYPE_COLOR[p.type]||TYPE_COLOR.Other};padding:8px 12px;margin-bottom:6px" onclick="openProductInExplorer(${p.id})" title="Открыть историю ${p.name} за 30 дней">
       <div class="type-row-head" style="font-size:12.5px">
-        <span>${p.name} <span style="color:var(--text-3)">${p.width_cm||'—'}·${p.ply}пл·${p.gsm||'—'}</span></span>
+        <span>${p.name} <span style="color:var(--text-3)">${pSpec(p)}</span></span>
         <span class="num" style="font-weight:600">${fmt(v).toLocaleString()}</span>
       </div>
       <div class="type-bar-track" style="height:4px;margin-top:5px"><div class="type-bar-fill" style="width:${pct}%"></div></div>
@@ -822,10 +950,10 @@ function renderMonthlyOverview(){
     return `<div class="card" style="padding:10px 12px;cursor:pointer;${active?'border-color:var(--brand)':''}" onclick="toggleMonthDetail(${year},${m},'${label}')" title="Нажмите, чтобы посмотреть разбивку по типам">
       <div style="font-weight:600;font-family:'Space Grotesk',sans-serif;font-size:13px">${label}</div>
       <div style="font-size:10.5px;color:var(--text-3);margin:2px 0 6px">РАСХОД</div>
-      <div class="num" style="font-weight:600;color:var(--brand)">${fmt(consumed).toLocaleString()} кг</div>
+      <div class="num" style="font-weight:600;color:var(--brand)">${fmt(consumed).toLocaleString()} ${AU()}</div>
       <div style="font-size:10.5px;color:var(--text-3);margin:6px 0 2px">ПРИХОД</div>
-      <div class="num" style="font-size:12.5px;color:var(--text-2)">${fmt(received).toLocaleString()} кг</div>
-      <div style="font-size:11px;color:var(--text-3);margin-top:6px">Ø ${fmt(avgDaily).toLocaleString()} кг/д</div>
+      <div class="num" style="font-size:12.5px;color:var(--text-2)">${fmt(received).toLocaleString()} ${AU()}</div>
+      <div style="font-size:11px;color:var(--text-3);margin-top:6px">Ø ${fmt(avgDaily).toLocaleString()} ${AU()}/д</div>
     </div>`;
   }).join('');
   if(openMonthDetail) renderMonthDetailPanel(openMonthDetail.year, openMonthDetail.m, openMonthDetail.label);
@@ -869,17 +997,17 @@ function renderMonthDetailPanel(year, m, label){
       const c = TYPE_COLOR[type]||TYPE_COLOR.Other;
       const outPct = Math.round(v.out/maxVal*100), inPct = Math.round(v.in/maxVal*100);
       return `<div class="type-row" style="--c:${c}" onclick="showMonthTypeProducts(${year},${m},'${label}','${type}')">
-        <div class="type-row-head"><span class="type-name">${type}</span></div>
+        <div class="type-row-head"><span class="type-name">${escHtml(typeLabel(type))}</span></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:6px">
           <div>
             <div style="font-size:10px;color:var(--text-3);margin-bottom:3px">РАСХОД</div>
             <div class="type-bar-track"><div class="type-bar-fill" style="width:${outPct}%"></div></div>
-            <div class="num" style="font-size:12.5px;font-weight:600;margin-top:3px">${fmt(v.out).toLocaleString()} кг</div>
+            <div class="num" style="font-size:12.5px;font-weight:600;margin-top:3px">${fmt(v.out).toLocaleString()} ${AU()}</div>
           </div>
           <div>
             <div style="font-size:10px;color:var(--text-3);margin-bottom:3px">ПРИХОД</div>
             <div class="type-bar-track"><div class="type-bar-fill" style="width:${inPct}%;background:var(--amber)"></div></div>
-            <div class="num" style="font-size:12.5px;font-weight:600;margin-top:3px;color:var(--amber)">${fmt(v.in).toLocaleString()} кг</div>
+            <div class="num" style="font-size:12.5px;font-weight:600;margin-top:3px;color:var(--amber)">${fmt(v.in).toLocaleString()} ${AU()}</div>
           </div>
         </div>
       </div>`;
@@ -916,16 +1044,16 @@ function showMonthTypeProducts(year, m, label, type){
     const outPct = Math.round(out/maxVal*100), inPct = Math.round(inn/maxVal*100);
     return `<div class="type-row" style="--c:${c}" onclick="openProductInExplorer(${p.id})" title="Открыть историю ${p.name} за 30 дней">
       <div class="type-row-head" style="font-size:12.5px">
-        <span>${p.name} <span style="color:var(--text-3)">${p.width_cm||'—'}·${p.ply}пл·${p.gsm||'—'}</span></span>
+        <span>${p.name} <span style="color:var(--text-3)">${pSpec(p)}</span></span>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:5px">
         <div>
           <div class="type-bar-track" style="height:4px"><div class="type-bar-fill" style="width:${outPct}%"></div></div>
-          <div class="num" style="font-size:11px;margin-top:2px">↓ ${fmt(out).toLocaleString()} кг</div>
+          <div class="num" style="font-size:11px;margin-top:2px">↓ ${fmt(out).toLocaleString()} ${AU()}</div>
         </div>
         <div>
           <div class="type-bar-track" style="height:4px"><div class="type-bar-fill" style="width:${inPct}%;background:var(--amber)"></div></div>
-          <div class="num" style="font-size:11px;margin-top:2px;color:var(--amber)">↑ ${fmt(inn).toLocaleString()} кг</div>
+          <div class="num" style="font-size:11px;margin-top:2px;color:var(--amber)">↑ ${fmt(inn).toLocaleString()} ${AU()}</div>
         </div>
       </div>
     </div>`;
@@ -956,8 +1084,8 @@ function renderDashDetail(){
   const tbody = document.querySelector('#dashDetailTable tbody');
   if(!rows.length){ tbody.innerHTML = '<tr><td colspan="6" class="empty">Нет данных</td></tr>'; return; }
   tbody.innerHTML = rows.map(({p,v,prev,delta,daily})=>`<tr>
-    <td><span class="pname">${p.name} <span style="color:var(--text-3)">${p.width_cm||'—'}·${p.ply}пл·${p.gsm||'—'}</span></span></td>
-    <td><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${p.type}</span></td>
+    <td><span class="pname">${p.name} <span style="color:var(--text-3)">${pSpec(p)}</span></span></td>
+    <td><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${typeLabel(p.type)}</span></td>
     <td class="num">${fmt(v).toLocaleString()}</td>
     <td class="num" style="color:var(--text-3)">${fmt(prev).toLocaleString()}</td>
     <td class="num" style="color:${delta>=0?'var(--red)':'var(--green)'}">${delta>=0?'▲':'▼'} ${Math.abs(delta)}%</td>
@@ -994,8 +1122,8 @@ function renderDashRecent(){
     const p = products.find(x=>x.id===r.product_id);
     if(!p) return '';
     return `<tr data-pcard="${p.id}" title="Открыть карточку товара">
-      <td><span class="pname">${p.name} <span style="color:var(--text-3)">${p.width_cm||'—'}·${p.ply}пл·${p.gsm||'—'}</span></span></td>
-      <td><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${p.type}</span></td>
+      <td><span class="pname">${p.name} <span style="color:var(--text-3)">${pSpec(p)}</span></span></td>
+      <td><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${typeLabel(p.type)}</span></td>
       <td class="num">${fmt(p.balance).toLocaleString()}</td>
       <td class="num">${fmt(avgByProd[p.id]||0).toLocaleString()}</td>
       <td style="color:var(--text-3)">${r.date}</td>
@@ -1013,8 +1141,8 @@ function renderTypeBars(hostId, byType){
     const c = TYPE_COLOR[type]||TYPE_COLOR.Other;
     return `<div class="type-row" style="--c:${c}" onclick="levelsTypeFilter='${type}';showPane('levels');renderLevels();">
       <div class="type-row-head">
-        <span class="type-name">${type}</span>
-        <span><span class="type-val num">${fmt(val).toLocaleString()} кг</span><span class="type-pct">${pct}%</span></span>
+        <span class="type-name">${escHtml(typeLabel(type))}</span>
+        <span><span class="type-val num">${fmt(val).toLocaleString()} ${AU(type)}</span><span class="type-pct">${pct}%</span></span>
       </div>
       <div class="type-bar-track"><div class="type-bar-fill" style="width:${pct}%"></div></div>
     </div>`;
@@ -1056,17 +1184,15 @@ let lvlHideZero = false;
 let lvlSummaryFilter = '';     // '' | 'zero' | 'low' | 'healthy'
 let lvlSortCol = '', lvlSortDir = 1;
 
-const LVL_TYPE_FILTERS = [
-  {key:'', label:'Все'},
-  {key:'Napkins', label:'Napkins'},
-  {key:'Facial Tissue', label:'Facial Tissue'},
-  {key:'FT<60', label:'<60см'},
-  {key:'FT>=60', label:'≥60см'},
-  {key:'Toilet Paper', label:'Toilet Paper'},
-  {key:'Towels', label:'Towels'},
-  {key:'Spunlace', label:'Spunlace'},
-  {key:'Dispenser', label:'Dispenser'}
-];
+// фильтры по типу на Stock Levels — по типам текущего цеха (у Facial Tissue ещё разбивка по ширине)
+function lvlTypeFilters(){
+  const f = [{key:'', label:'Все'}];
+  TYPES.filter(t=>t!=='Other').forEach(t=>{
+    f.push({key:t, label:typeLabel(t)});
+    if(t==='Facial Tissue') f.push({key:'FT<60', label:'<60см'}, {key:'FT>=60', label:'≥60см'});
+  });
+  return f;
+}
 
 function refreshLevels(){
   Promise.all([loadProducts(), loadDeliveries(), loadStockLog()]).then(renderLevels);
@@ -1123,7 +1249,7 @@ function pendEtaTxt(dt){
 function pendSupName(d){ return d.suppliers?.name || suppliers.find(s=>s.id===d.supplier_id)?.name || 'поставщик ?'; }
 function pendTruckName(d){ return d.plate_no ? 'машина '+d.plate_no : 'без номера машины'; }
 function pendingTip(pid){
-  return pendingList(pid).map(d=>`🚚 ${pendTruckName(d)} · ${pendSupName(d)}: ${fmt(d.quantity).toLocaleString()} кг — ${pendEtaTxt(d.expected_date)}`).join('\n');
+  return pendingList(pid).map(d=>`🚚 ${pendTruckName(d)} · ${pendSupName(d)}: ${fmt(d.quantity).toLocaleString()} ${AU(d.products)} — ${pendEtaTxt(d.expected_date)}`).join('\n');
 }
 // ячейка «Ожидается»: сумма + ближайшая машина/поставщик, при наведении — все машины
 function pendingCellHtml(pid, opts={}){
@@ -1214,7 +1340,7 @@ function lvlFilteredSortedRows(){
 
 function renderLevels(){
   // type pills
-  document.getElementById('levelsTypeFilter').innerHTML = LVL_TYPE_FILTERS.map(t=>{
+  document.getElementById('levelsTypeFilter').innerHTML = lvlTypeFilters().map(t=>{
     const c = t.key && !t.key.startsWith('FT') ? TYPE_COLOR[t.key] : (t.key?TYPE_COLOR['Facial Tissue']:'#6b7280');
     const active = levelsTypeFilter===t.key;
     return `<span class="pill${active?' active':''}" style="--c:${c}" onclick="levelsTypeFilter='${t.key}';renderLevels();">${t.label}</span>`;
@@ -1245,7 +1371,8 @@ function renderLevels(){
   const zeroCount = summaryBase.filter(r=>r.balance===0).length;
   const lowCount = summaryBase.filter(r=>r.balance>0 && r.balance<1000).length;
   const healthyCount = summaryBase.filter(r=>r.balance>=1000).length;
-  document.getElementById('lvlTotalStock').innerHTML = fmtKgT(totalStock);
+  document.getElementById('lvlTotalStock').innerHTML = AU()==='ед.' ? fmtMixed(summaryBase.map(r=>({p:r.p, v:r.balance}))) : fmtKgT(totalStock);
+  document.getElementById('lvlTotalStock').style.fontSize = AU()==='ед.' ? '19px' : '';
   document.getElementById('lvlTotalSub').textContent = summaryBase.length+' SKU · сброс фильтра';
   document.getElementById('lvlZeroCount').textContent = zeroCount;
   document.getElementById('lvlLowCount').textContent = lowCount;
@@ -1261,8 +1388,8 @@ function renderLevels(){
     const count = products.filter(p=>p.type===type).length;
     const pct = Math.round(v/maxType*100);
     return `<div class="card" style="padding:10px 12px;cursor:pointer" onclick="levelsTypeFilter='${type}';renderLevels();">
-      <div style="display:inline-block;background:${c}22;color:${c};font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;margin-bottom:6px">${type}</div>
-      <div class="num" style="font-size:15px;font-weight:700">${fmtKgT(v)}</div>
+      <div style="display:inline-block;background:${c}22;color:${c};font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;margin-bottom:6px">${escHtml(typeLabel(type))}</div>
+      <div class="num" style="font-size:15px;font-weight:700">${fmtKgT(v, type)}</div>
       <div style="font-size:10.5px;color:var(--text-3);margin-bottom:6px">${count} товаров</div>
       <div class="type-bar-track" style="height:4px"><div class="type-bar-fill" style="width:${pct}%;background:${c}"></div></div>
     </div>`;
@@ -1292,8 +1419,8 @@ function renderLevels(){
       : (canEdit() ? `${daily>0?fmt(daily).toLocaleString():'—'} <a href="#" onclick="event.preventDefault();editManualRate(${p.id})" title="Задать ручную норму" style="opacity:.5">✏️</a>` : (daily>0?fmt(daily).toLocaleString():'—'));
     return `<tr data-pcard="${p.id}" title="Открыть карточку товара">
       <td>${dot}<span class="pname">${p.name}</span>${badge}</td>
-      <td><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${p.type}</span></td>
-      <td>${p.width_cm??'—'}</td><td>${p.ply}</td><td>${p.gsm??'—'}</td>
+      <td><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${typeLabel(p.type)}</span></td>
+      <td>${p.width_cm??'—'}</td><td>${p.ply??'—'}</td><td>${p.gsm??'—'}</td>
       <td class="num" style="font-weight:600">${fmt(balance).toLocaleString()}</td>
       <td>${pendingCell}</td>
       <td class="num" data-sort="${supStockFor(p.id).total}">${supStockCellHtml(p.id)}</td>
@@ -1393,7 +1520,7 @@ function forecastRateFor(p, avgByProd){
 
 function typeBadgeHtml(type){
   const c = TYPE_COLOR[type]||TYPE_COLOR.Other;
-  return `<span class="badge" style="background:${c}1c;color:${c}">${type}</span>`;
+  return `<span class="badge" style="background:${c}1c;color:${c}">${typeLabel(type)}</span>`;
 }
 
 function renderForecast(){
@@ -1510,7 +1637,7 @@ function renderForecast(){
           <div style="font-size:10px;font-weight:700;color:#1d4ed8;margin-bottom:4px">🚚 Ожидаемые поставки</div>
           <div style="display:flex;flex-direction:column;gap:3px">
             ${pend.sort((a,b)=>(a.expected_date||'9999')<(b.expected_date||'9999')?-1:1).map(d=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px" title="${escHtml('🚚 '+pendTruckName(d)+' · '+pendSupName(d)+': '+fmt(d.quantity).toLocaleString()+' кг — '+pendEtaTxt(d.expected_date))}">
-              <span style="color:#1d4ed8;font-weight:600;white-space:nowrap">+${fmt(d.quantity).toLocaleString()} кг</span>
+              <span style="color:#1d4ed8;font-weight:600;white-space:nowrap">+${fmt(d.quantity).toLocaleString()} ${AU(d.products)}</span>
               <span style="color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0">${escHtml(pendSupName(d))}${d.plate_no?' · '+escHtml(d.plate_no):''}</span>
               <span style="color:${d.expected_date&&d.expected_date<todayISO()?'var(--red)':'var(--text-2)'};white-space:nowrap">${d.expected_date?d.expected_date.slice(8,10)+'.'+d.expected_date.slice(5,7):''}</span>
             </div>`).join('')}
@@ -1522,10 +1649,10 @@ function renderForecast(){
         (supAgg[sn] = supAgg[sn] || { kg:0, asOf:'', sid:x.supplier_id, wh:x.warehouse||'' }); supAgg[sn].kg += Number(x.quantity); if((x.as_of||'')>supAgg[sn].asOf) supAgg[sn].asOf = x.as_of; });
       const supTotal = Object.values(supAgg).reduce((a,v)=>a+v.kg,0);
       const supplierSection = supTotal>0 ? `<div class="fc-sup">
-          <div class="fc-sup-h">🏭 Готово у поставщика: ${fmt(supTotal).toLocaleString()} кг</div>
+          <div class="fc-sup-h">🏭 Готово у поставщика: ${fmt(supTotal).toLocaleString()} ${AU(p)}</div>
           ${Object.entries(supAgg).sort((a,b)=>b[1].kg-a[1].kg).map(([n,v])=>{ const inPlan = fcPlannedQty(p.id, v.sid, v.wh);
-            return `<div class="fc-sup-r"><span>${escHtml(n)}${v.asOf?` <span style="color:var(--text-3)">· ${v.asOf.slice(8,10)}.${v.asOf.slice(5,7)}</span>`:''}${inPlan?`<br><span class="fc-inplan">🚛 в плане ${fmt(inPlan).toLocaleString()} кг</span>`:''}</span>
-              <span style="display:flex;align-items:center;gap:6px;flex-shrink:0"><b>${fmt(v.kg).toLocaleString()} кг</b>${canEdit()?`<button class="fc-add" title="Добавить в машину" onclick="event.stopPropagation();fcAddToTruck(${p.id},${v.sid},${escHtml(JSON.stringify(v.wh))})">＋ в машину</button>`:''}</span></div>`; }).join('')}
+            return `<div class="fc-sup-r"><span>${escHtml(n)}${v.asOf?` <span style="color:var(--text-3)">· ${v.asOf.slice(8,10)}.${v.asOf.slice(5,7)}</span>`:''}${inPlan?`<br><span class="fc-inplan">🚛 в плане ${fmt(inPlan).toLocaleString()} ${AU()}</span>`:''}</span>
+              <span style="display:flex;align-items:center;gap:6px;flex-shrink:0"><b>${fmt(v.kg).toLocaleString()} ${AU(p)}</b>${canEdit()?`<button class="fc-add" title="Добавить в машину" onclick="event.stopPropagation();fcAddToTruck(${p.id},${v.sid},${escHtml(JSON.stringify(v.wh))})">＋ в машину</button>`:''}</span></div>`; }).join('')}
         </div>` : '';
       return `<div class="fc-card" data-pcard="${p.id}" title="Открыть карточку товара" style="background:${s.bg};border-color:${s.border}">
         <div style="display:flex;align-items:center;justify-content:space-between">
@@ -1540,17 +1667,17 @@ function renderForecast(){
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${typeBadgeHtml(p.type)}
-          <span style="font-size:11px;color:var(--text-2);padding:2px 8px;background:#fff;border-radius:99px;border:1px solid var(--border)">${p.width_cm||'—'}см · ${p.ply}сл · ${p.gsm||'—'}gsm</span>
+          <span style="font-size:11px;color:var(--text-2);padding:2px 8px;background:#fff;border-radius:99px;border:1px solid var(--border)">${isRoll(p)?`${p.width_cm||'—'}см · ${p.ply??'—'}сл · ${p.gsm||'—'}gsm`:`${typeLabel(p.type)} · ${AU(p)}`}</span>
           ${isManualFallback?`<span style="font-size:10px;color:var(--amber);padding:2px 8px;background:#FBF1E1;border-radius:99px;border:1px solid #fcd34d">⚠️ взвеш. (нет ручной)</span>`:''}
           ${r.rateLabel==='manual'?`<span style="font-size:10px;color:var(--brand-dark);padding:2px 8px;background:var(--brand-light);border-radius:99px;border:1px solid var(--brand)">✏️ ручная</span>`:''}
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-          <div class="fc-box"><div class="fc-box-lbl">📦 Остаток</div><div class="fc-box-val">${fmtKgT(r.balance)}</div></div>
-          <div class="fc-box"><div class="fc-box-lbl">📉 В день</div><div class="fc-box-val">${r.rate>0?fmt(r.rate).toLocaleString()+' кг/д':'—'}${p.manual_monthly_rate>0?`<div style="font-size:9px;color:var(--text-2)">${fmt(p.manual_monthly_rate).toLocaleString()} кг/мес</div>`:''}</div></div>
+          <div class="fc-box"><div class="fc-box-lbl">📦 Остаток</div><div class="fc-box-val">${fmtKgT(r.balance, p)}</div></div>
+          <div class="fc-box"><div class="fc-box-lbl">📉 В день</div><div class="fc-box-val">${r.rate>0?fmt(r.rate).toLocaleString()+' '+AU(p)+'/д':'—'}${p.manual_monthly_rate>0?`<div style="font-size:9px;color:var(--text-2)">${fmt(p.manual_monthly_rate).toLocaleString()} ${AU(p)}/мес</div>`:''}</div></div>
           <div class="fc-box"><div class="fc-box-lbl">🏁 Кончится</div><div class="fc-box-val" style="color:${s.dot}">${r.runOutDate}</div></div>
           <div class="fc-box"><div class="fc-box-lbl">🛒 Заказать до</div><div class="fc-box-val" style="color:var(--amber)">${r.orderByDate}</div></div>
         </div>
-        <div style="font-size:11px;color:var(--text-2);padding:4px 0;border-top:1px solid ${s.border}">${r.urgency==='out'?'⛔ <strong>Закончился</strong> — '+(r.rate>0?'расход '+fmt(r.rate).toLocaleString()+' кг/день, ':'расхода нет, но приоритет '+(r.p.priority==='high'?'High':'Medium')+' — ')+'нужен заказ':'⏱ '+(r.daysLeft==null?'<strong>норма не задана</strong>':'<strong>'+r.daysLeft+' дн.</strong> осталось')}</div>
+        <div style="font-size:11px;color:var(--text-2);padding:4px 0;border-top:1px solid ${s.border}">${r.urgency==='out'?'⛔ <strong>Закончился</strong> — '+(r.rate>0?'расход '+fmt(r.rate).toLocaleString()+' '+AU(p)+'/день, ':'расхода нет, но приоритет '+(r.p.priority==='high'?'High':'Medium')+' — ')+'нужен заказ':'⏱ '+(r.daysLeft==null?'<strong>норма не задана</strong>':'<strong>'+r.daysLeft+' дн.</strong> осталось')}</div>
         ${deliverySection}
         ${supplierSection}
       </div>`;
@@ -1568,7 +1695,7 @@ function renderForecast(){
 // ---------------------------------------------------------------
 // ORDERS
 // ---------------------------------------------------------------
-const ORDER_TYPES = ['Napkins','Facial Tissue','Toilet Paper','Towels','Spunlace','Dispenser'];
+let ORDER_TYPES = ['Napkins','Facial Tissue','Toilet Paper','Towels','Dispenser'];
 let orderTypeFilterState = '';
 let orderPriorityFilterState = '';
 let orderSortMode = '';
@@ -1654,7 +1781,7 @@ function renderOrderTypeTargets(){
   host.innerHTML = ORDER_TYPES.map(t=>{
     const c = TYPE_COLOR[t]||TYPE_COLOR.Other;
     return `<div class="card" style="padding:12px 14px">
-      <div style="margin-bottom:8px"><span class="badge" style="background:${c}1c;color:${c}">${t}</span></div>
+      <div style="margin-bottom:8px"><span class="badge" style="background:${c}1c;color:${c}">${escHtml(typeLabel(t))}</span></div>
       <div style="display:flex;align-items:center;gap:6px">
         <input type="number" id="target-${t}" value="${(()=>{ try{ return parseInt(localStorage.getItem('ss_target_'+t))||2; }catch(e){ return 2; } })()}" min="1" max="12" onchange="saveOrderTypeTarget('${t}', this.value);applyOrderFilters()" style="width:56px;padding:6px 8px;font-size:13px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);outline:none">
         <span style="font-size:11px;color:var(--text-2)">months</span>
@@ -1673,7 +1800,7 @@ function renderOrderTypeFilterBar(){
   bar.innerHTML = ['',...ORDER_TYPES].map(t=>{
     const c = t? TYPE_COLOR[t] : '#6b7280';
     const active = orderTypeFilterState===t;
-    return `<span class="pill${active?' active':''}" style="--c:${c}" onclick="setOrderTypeFilter('${t}')">${t||'All'}</span>`;
+    return `<span class="pill${active?' active':''}" style="--c:${c}" onclick="setOrderTypeFilter('${t}')">${t?escHtml(typeLabel(t)):'All'}</span>`;
   }).join('');
 }
 function setOrderImportance(level){
@@ -1748,15 +1875,15 @@ function orderRowHtml(r){
   return `<tr data-pid="${p.id}">
     <td data-pcard="${p.id}" title="Открыть карточку товара" style="text-decoration:underline dotted;text-underline-offset:3px">${dot}<span class="pname">${p.name}</span></td>
     <td>${typeBadgeHtml(p.type)}</td>
-    <td>${p.width_cm??'—'}</td><td>${p.ply}</td><td>${p.gsm??'—'}</td>
+    <td>${p.width_cm??'—'}</td><td>${p.ply??'—'}</td><td>${p.gsm??'—'}</td>
     <td class="num" style="color:${balColor};font-weight:600">${fmt(p.balance).toLocaleString()}${p.balance==0?' <span class="badge badge-critical" style="margin-left:2px">ZERO</span>':''}</td>
     <td class="num" style="font-weight:600;color:${daysColor}">${r.daysLeft==null?'<span style="color:var(--text-3);font-weight:400">∞</span>':r.daysLeft+'d'}${urgent?' 🚨':''}</td>
     <td class="num" data-sort="${r.pending}">${r.pending>0?pendingCellHtml(p.id):'—'}</td>
     <td class="num" data-sort="${supStockFor(p.id).total}">${supStockCellHtml(p.id)}</td>
-    <td class="num" style="color:var(--text-2)">${r.monthly>0?fmt(r.monthly).toLocaleString()+' kg'+(r.usedManual?' <span style="font-size:10px;font-weight:600;color:var(--brand)">ручн.</span>':(orderRateMode==='manual'?' <span style="font-size:10px;color:var(--text-3)" title="Ручной нормы нет — взято взвешенное среднее">взв.</span>':'')):'—'}</td>
+    <td class="num" style="color:var(--text-2)">${r.monthly>0?fmt(r.monthly).toLocaleString()+' '+AU(p)+(r.usedManual?' <span style="font-size:10px;font-weight:600;color:var(--brand)">ручн.</span>':(orderRateMode==='manual'?' <span style="font-size:10px;color:var(--text-3)" title="Ручной нормы нет — взято взвешенное среднее">взв.</span>':'')):'—'}</td>
     <td>${dynOrderCell(p.id)}</td>
-    <td class="num">${r.targetQty>0?fmt(r.targetQty).toLocaleString()+' kg<div style="font-size:9px;color:var(--text-3)">'+r.targetMonths+'mo</div>':'—'}</td>
-    <td class="num" style="font-weight:600;color:${r.suggested>0?'var(--red)':'var(--green)'}">${r.suggested>0?fmt(r.suggested).toLocaleString()+' kg':'✓'}</td>
+    <td class="num">${r.targetQty>0?fmt(r.targetQty).toLocaleString()+' '+AU(p)+'<div style="font-size:9px;color:var(--text-3)">'+r.targetMonths+'mo</div>':'—'}</td>
+    <td class="num" style="font-weight:600;color:${r.suggested>0?'var(--red)':'var(--green)'}">${r.suggested>0?fmt(r.suggested).toLocaleString()+' '+AU(p):'✓'}</td>
     <td><input type="number" class="ord-qty" data-pid="${p.id}" value="${qty}" min="0" step="500" placeholder="0" oninput="onOrderQtyInput(${p.id},this)" style="width:90px;padding:6px 8px;font-size:12.5px;border:1.5px solid ${qty?'var(--brand)':'var(--border)'};border-radius:var(--radius-sm);background:${qty?'var(--brand-light)':'var(--surface)'};color:var(--text);outline:none;font-weight:${qty?600:400}"></td>
     <td><select class="ord-sup" data-pid="${p.id}" onchange="onOrderSupInput(${p.id},this)" style="padding:6px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);outline:none"><option value="">—</option>${suppliers.map(s=>`<option value="${s.id}" ${String(sup)===String(s.id)?'selected':''}>${s.name}</option>`).join('')}</select></td>
     <td>${statusHtml}</td>
@@ -1797,7 +1924,7 @@ function renderOrderTable(rows){
       return `<div style="margin-bottom:16px">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--brand-light);border:1px solid var(--brand);border-radius:var(--radius-sm) var(--radius-sm) 0 0">
           <span style="font-size:13px;font-weight:700;color:var(--brand-dark)">🏭 ${supName}</span>
-          <span style="font-size:11px;color:var(--brand-dark)">${grp.length} items · ${fmt(total).toLocaleString()} kg total</span>
+          <span style="font-size:11px;color:var(--brand-dark)">${grp.length} items · ${fmt(total).toLocaleString()} ${AU()} total</span>
         </div>
         <table style="border:1px solid var(--border);border-top:none;border-radius:0 0 var(--radius-sm) var(--radius-sm)"><thead>${header}</thead><tbody>${grp.map(orderRowHtml).join('')}</tbody></table>
       </div>`;
@@ -1828,7 +1955,7 @@ function updateOrderSummary(){
   const totalQty = entries.reduce((s,[,v])=>s+Number(v),0);
   const supSet = new Set(entries.map(([pid])=>orderSupMap[pid]).filter(Boolean));
   const bar = document.getElementById('orderSummaryBar');
-  document.getElementById('orderTotalQty').textContent = fmt(totalQty).toLocaleString()+' kg';
+  document.getElementById('orderTotalQty').textContent = fmt(totalQty).toLocaleString()+' '+AU();
   document.getElementById('orderLineCount').textContent = entries.length;
   document.getElementById('orderSupplierCount').textContent = supSet.size;
   document.getElementById('orderTotalKg').textContent = (totalQty/1000).toLocaleString(undefined,{maximumFractionDigits:2})+' t';
@@ -2023,7 +2150,7 @@ async function receiveDeliveryGroup(key){
   const items = deliveries.filter(d=>g.ids.includes(d.id) && d.status==='pending');
   if(!items.length) return;
   const kgSum = items.reduce((a,d)=>a+Number(d.quantity||0),0);
-  if(!confirm(`Отметить машину «${g.truck}» полученной: ${items.length} поз., ${fmt(kgSum).toLocaleString()} кг будут добавлены на склад?`)) return;
+  if(!confirm(`Отметить машину «${g.truck}» полученной: ${items.length} поз., ${fmt(kgSum).toLocaleString()} ${AU()} будут добавлены на склад?`)) return;
   const up = await sb.from('deliveries').update({ status:'arrived', arrived_at:new Date().toISOString() }).in('id', items.map(d=>d.id)).select('id');
   if(up.error || !up.data?.length){ toast('Не сохранено: '+(up.error?.message||'нет прав'), true); return; }
   const ok = new Set(up.data.map(x=>x.id));
@@ -2031,7 +2158,7 @@ async function receiveDeliveryGroup(key){
   const ins = await sb.from('stock_log').insert(logs);
   if(ins.error) toast(ins.error.message, true);
   queueArrived([...ok]); flushArrived();
-  toast(`Машина получена ✓ +${fmt(kgSum).toLocaleString()} кг на склад`);
+  toast(`Машина получена ✓ +${fmt(kgSum).toLocaleString()} ${AU()} на склад`);
   await Promise.all([loadDeliveries(), loadProducts(), loadStockLog()]);
   renderDeliveries(); renderDashboard(); renderLevels(); renderForecast(); renderOrders();
 }
@@ -2077,13 +2204,13 @@ function toggleDelFolder(key){
 
 function _delItemHtml(d){
   const p = d.products;
-  const spec = p ? ` · ${p.width_cm||'—'}cm · ${p.ply??'—'}ply · ${p.gsm||'—'}gsm` : '';
+  const spec = p ? (isRoll(p) ? ` · ${p.width_cm||'—'}cm · ${p.ply??'—'}ply · ${p.gsm||'—'}gsm` : ` · ${typeLabel(p.type)}`) : '';
   const dateStr = d.expected_date ? new Date(d.expected_date+'T00:00:00').toLocaleDateString('en-GB') : '';
   return `<div class="delivery-item">
     <div class="delivery-status ${d.status==='arrived'?'delivery-arrived':'delivery-pending'}"></div>
     <div style="flex:1;min-width:0">
       <div class="del-name">${p?p.name:'—'}${spec}</div>
-      <div class="del-meta">${d.suppliers?.name||'—'} · ${fmt(d.quantity).toLocaleString()} кг · ${d.status==='arrived'?'✓ Arrived':'Pending'}${dateStr?' · '+dateStr:''}</div>
+      <div class="del-meta">${d.suppliers?.name||'—'} · ${fmt(d.quantity).toLocaleString()} ${AU(d.products)} · ${d.status==='arrived'?'✓ Arrived':'Pending'}${dateStr?' · '+dateStr:''}</div>
     </div>
     <div style="display:flex;gap:6px;flex-shrink:0">
       ${d.status==='pending' && canEdit() ? `<button class="btn btn-ghost btn-sm" onclick="markArrived(${d.id})">✓ Arrived</button>` : ''}
@@ -2098,7 +2225,7 @@ let delGroupIds = {};
 // ── Редактирование машины целиком ──
 let trk = null;
 function trkProductOpts(sel){
-  return '<option value="">— товар —</option>' + products.map(p=>`<option value="${p.id}" ${String(p.id)===String(sel)?'selected':''}>${escHtml(p.name)} — ${p.width_cm||'—'}cm · ${p.ply}ply · ${p.gsm||'—'}gsm [${escHtml(p.type)}]</option>`).join('');
+  return '<option value="">— товар —</option>' + products.map(p=>`<option value="${p.id}" ${String(p.id)===String(sel)?'selected':''}>${escHtml(p.name)}${pSpecOpt(p)}${isRoll(p)?` [${escHtml(p.type)}]`:''}</option>`).join('');
 }
 function openTruckEdit(key){
   const g = delGroupIds[key]; if(!g || !canEdit()) return;
@@ -2147,12 +2274,12 @@ function trkRenderRows(){
       <input type="number" min="0" step="0.1" value="${r.quantity??''}" style="width:110px" ${r.status==='arrived'?'disabled':''} oninput="trk.rows[${i}].quantity=this.value;trkTotal()"> <span style="font-size:12px;color:var(--text-3)">кг</span>
       ${r.status==='arrived'?'<span class="badge badge-ok" title="Уже получено: количество меняется через Stock Entry">✓ получено</span>':''}
       <button class="btn-icon" title="Убрать позицию" onclick="trkDelRow(${i})">✕</button>
-    </div>`).join('') + `<div id="trkTotal" style="font-size:12.5px;color:var(--text-2);margin-top:6px">Итого: <b>${fmt(kg).toLocaleString()} кг</b> · ${live.length} поз.</div>`;
+    </div>`).join('') + `<div id="trkTotal" style="font-size:12.5px;color:var(--text-2);margin-top:6px">Итого: <b>${fmt(kg).toLocaleString()} ${AU()}</b> · ${live.length} поз.</div>`;
 }
 function trkTotal(){
   const el = document.getElementById('trkTotal'); if(!el || !trk) return;
   const live = trk.rows.filter(r=>!r.del);
-  el.innerHTML = `Итого: <b>${fmt(live.reduce((a,r)=>a+(parseFloat(r.quantity)||0),0)).toLocaleString()} кг</b> · ${live.length} поз.`;
+  el.innerHTML = `Итого: <b>${fmt(live.reduce((a,r)=>a+(parseFloat(r.quantity)||0),0)).toLocaleString()} ${AU()}</b> · ${live.length} поз.`;
 }
 function trkAddRow(){ trk.rows.push({ id:null, product_id:'', quantity:'', status:'pending', del:false }); trkRenderRows(); }
 function trkDelRow(i){
@@ -2202,7 +2329,7 @@ async function saveTruckEdit(){
 }
 async function removeDeliveryGroup(key){
   const g = delGroupIds[key]; if(!g) return;
-  if(!confirm(`Удалить машину «${g.truck}» целиком: ${g.ids.length} строк, ${fmt(g.kg).toLocaleString()} кг?`
+  if(!confirm(`Удалить машину «${g.truck}» целиком: ${g.ids.length} строк, ${fmt(g.kg).toLocaleString()} ${AU()}?`
     + (g.arrived ? `\n\n${g.arrived} строк уже отмечены как полученные — приход на склад при этом НЕ отменится.` : ''))) return;
   const { data, error } = await sb.from('deliveries').delete().in('id', g.ids).select('id');
   if(error){ toast('Ошибка: '+error.message, true); return; }
@@ -2234,7 +2361,7 @@ function renderTransitSummary(){
     return `${dt}<div class="dv-t-sub">через ${diff} дн.</div>`; };
   host.innerHTML = `<div class="card dv-transit">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
-      <div class="card-title">🚚 Машины в пути: ${rows.length} · ${fmt(totalKg).toLocaleString()} кг (${(totalKg/1000).toFixed(1).replace('.',',')} т)${late?` · <span style="color:var(--red)">просрочено ${late}</span>`:''}</div>
+      <div class="card-title">🚚 Машины в пути: ${rows.length} · ${fmt(totalKg).toLocaleString()} ${AU()} (${(totalKg/1000).toFixed(1).replace('.',',')} т)${late?` · <span style="color:var(--red)">просрочено ${late}</span>`:''}</div>
       <button class="btn btn-ghost btn-sm" onclick="printTransit()">🖨 Печать списка</button>
     </div>
     <div style="overflow-x:auto"><table class="dv-t-table"><thead><tr><th>Машина</th><th>Поставщик</th><th>Ожидается</th><th>Что везёт</th><th class="nosort">Поз.</th><th>Кг</th></tr></thead><tbody>
@@ -2299,7 +2426,7 @@ function renderDeliveries(){
     const arrived = g.items.filter(x=>x.status==='arrived').length;
     const totalKg = g.items.reduce((s,x)=>s+Number(x.quantity||0),0);
     const dateLbl = g.date==='— no date —' ? g.date : new Date(g.date+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',year:'numeric'});
-    const totalsTxt = totalKg>0 ? fmt(totalKg).toLocaleString()+' kg' : '';
+    const totalsTxt = totalKg>0 ? fmt(totalKg).toLocaleString()+' '+AU() : '';
     const collapsed = delCollapsed[key] ? ' collapsed' : '';
     return `<div class="del-folder${collapsed}" id="delf-${key}">
       <div class="del-folder-head" onclick="toggleDelFolder('${key}')">
@@ -2325,7 +2452,7 @@ function renderDeliveries(){
 // ---------------------------------------------------------------
 // RESERVATIONS
 // ---------------------------------------------------------------
-let reservations = [];
+// reservations объявлен в начале файла
 let resFilterState = 'reserved';
 
 async function loadReservations(){
@@ -2333,7 +2460,8 @@ async function loadReservations(){
     .select('*, products(name,type,width_cm,ply,gsm)')
     .order('created_at',{ascending:false});
   if(error){ toast('Ошибка загрузки резервов: '+error.message, true); return; }
-  reservations = data||[];
+  allReservations = data||[];
+  reservations = allReservations.filter(r=>wsOfType(r.products?.type)===curWS);
 }
 
 function reservedQtyFor(pid){
@@ -2345,7 +2473,7 @@ function filterResProductDropdown(){
   const sel = document.getElementById('res-product');
   const list = typeFilter ? products.filter(p=>p.type===typeFilter) : products;
   sel.innerHTML = '<option value="">— select product —</option>' +
-    list.map(p=>`<option value="${p.id}">${p.name} — ${p.width_cm||'—'}cm · ${p.ply}ply · ${p.gsm||'—'}gsm (${fmt(p.balance).toLocaleString()} kg)</option>`).join('');
+    list.map(p=>`<option value="${p.id}">${p.name}${pSpecOpt(p)} (${fmt(p.balance).toLocaleString()} ${AU(p)})</option>`).join('');
   onResProductSelect();
 }
 
@@ -2360,9 +2488,9 @@ function onResProductSelect(){
   const reserved = reservedQtyFor(p.id);
   const avail = Math.max(0, Number(p.balance) - reserved);
   info.classList.remove('hidden');
-  info.innerHTML = `📦 Stock: <b>${fmt(p.balance).toLocaleString()} kg</b>` +
-    (reserved>0 ? ` · 📌 already reserved: <b style="color:var(--amber)">${fmt(reserved).toLocaleString()} kg</b>` : '') +
-    ` · ✅ available: <b style="color:var(--green)">${fmt(avail).toLocaleString()} kg</b>`;
+  info.innerHTML = `📦 Stock: <b>${fmt(p.balance).toLocaleString()} ${AU(p)}</b>` +
+    (reserved>0 ? ` · 📌 already reserved: <b style="color:var(--amber)">${fmt(reserved).toLocaleString()} ${AU(p)}</b>` : '') +
+    ` · ✅ available: <b style="color:var(--green)">${fmt(avail).toLocaleString()} ${AU(p)}</b>`;
 }
 
 function clearResForm(){
@@ -2464,9 +2592,9 @@ function renderReservations(){
             ${p?typeBadgeHtml(p.type):''}
             ${statusBadge[r.status]||''}
           </div>
-          <div style="font-size:11px;color:var(--text-2)">${p?`${p.width_cm||'—'}cm · ${p.ply}ply · ${p.gsm||'—'}gsm`:''}
-            · <b style="color:var(--amber)">${fmt(r.quantity).toLocaleString()} kg reserved</b>
-            ${diff?` · verified <b style="color:${Number(r.actual_qty)<Number(r.quantity)?'var(--red)':'var(--green)'}">${fmt(r.actual_qty).toLocaleString()} kg</b>`:''}
+          <div style="font-size:11px;color:var(--text-2)">${p?(isRoll(p)?`${p.width_cm||'—'}cm · ${p.ply??'—'}ply · ${p.gsm||'—'}gsm`:typeLabel(p.type)):''}
+            · <b style="color:var(--amber)">${fmt(r.quantity).toLocaleString()} ${AU(r.products)} reserved</b>
+            ${diff?` · verified <b style="color:${Number(r.actual_qty)<Number(r.quantity)?'var(--red)':'var(--green)'}">${fmt(r.actual_qty).toLocaleString()} ${AU(r.products)}</b>`:''}
             ${r.destination?' · → '+r.destination:''}</div>
           <div style="font-size:10px;color:var(--text-3);margin-top:3px">📌 ${when} by ${byWho}${r.closed_at?' · '+(r.status==='confirmed'?'✅':'✕')+' '+new Date(r.closed_at).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'}):''}${r.note?' · 📝 '+r.note:''}</div>
         </div>
@@ -2484,8 +2612,8 @@ function openResConfirm(id){
   if(!r) return;
   document.getElementById('rc-id').value = id;
   const p = r.products;
-  document.getElementById('rc-info').innerHTML = `<b>${p?p.name:'—'}</b> · ${p?`${p.width_cm||'—'}cm · ${p.ply}ply · ${p.gsm||'—'}gsm`:''}
-    <div style="font-size:11px;color:var(--text-2);margin-top:3px">Reserved: <b style="color:var(--amber)">${fmt(r.quantity).toLocaleString()} kg</b>${r.destination?' → '+r.destination:''}</div>`;
+  document.getElementById('rc-info').innerHTML = `<b>${p?p.name:'—'}</b> · ${p?(isRoll(p)?`${p.width_cm||'—'}cm · ${p.ply??'—'}ply · ${p.gsm||'—'}gsm`:typeLabel(p.type)):''}
+    <div style="font-size:11px;color:var(--text-2);margin-top:3px">Reserved: <b style="color:var(--amber)">${fmt(r.quantity).toLocaleString()} ${AU(r.products)}</b>${r.destination?' → '+r.destination:''}</div>`;
   document.getElementById('rc-actual').value = r.quantity;
   document.getElementById('resConfirmModal').classList.remove('hidden');
 }
@@ -2868,14 +2996,24 @@ function resUseScannedLine(id){
 // ---------------------------------------------------------------
 // PRODUCTS
 // ---------------------------------------------------------------
+// у рулонного сырья есть ширина/слои/плотность, у остального — только единица (л, шт, кг)
+function npTypeChanged(){
+  const t = document.getElementById('np-type')?.value; if(!t) return;
+  const roll = PAPER_LIKE.has(t);
+  document.getElementById('np-roll').style.display = roll ? '' : 'none';
+  const h = document.getElementById('np-unit-hint');
+  h.style.display = roll ? 'none' : '';
+  h.textContent = 'Единица учёта: ' + AU(t);
+}
 async function submitProduct(){
   const err = document.getElementById('npError'); err.textContent='';
   if(!canEdit()){ err.textContent='У вас нет прав на эту операцию.'; return; }
   const name = document.getElementById('np-name').value.trim();
   const type = document.getElementById('np-type').value;
-  const width_cm = parseFloat(document.getElementById('np-width').value)||null;
-  const ply = parseInt(document.getElementById('np-ply').value)||1;
-  const gsm = parseFloat(document.getElementById('np-gsm').value)||null;
+  const roll = PAPER_LIKE.has(type);
+  const width_cm = roll ? parseFloat(document.getElementById('np-width').value)||null : null;
+  const ply = roll ? parseInt(document.getElementById('np-ply').value)||1 : null;
+  const gsm = roll ? parseFloat(document.getElementById('np-gsm').value)||null : null;
   const target_months = parseFloat(document.getElementById('np-target').value)||2;
   if(!name){ err.textContent='Укажите название.'; return; }
 
@@ -2904,7 +3042,7 @@ function renderProducts(){
   document.getElementById('productsTypeFilter').innerHTML = ['',...TYPES].map(t=>{
     const c = t? TYPE_COLOR[t] : '#6b7280';
     const active = productsTypeFilter===t;
-    return `<span class="pill${active?' active':''}" style="--c:${c}" onclick="productsTypeFilter='${t}';renderProducts();">${t||'Все'}</span>`;
+    return `<span class="pill${active?' active':''}" style="--c:${c}" onclick="productsTypeFilter='${t}';renderProducts();">${t?escHtml(typeLabel(t)):'Все'}</span>`;
   }).join('');
 
   const avgByProd = avgDailyByProduct();
@@ -2930,16 +3068,16 @@ function renderProducts(){
     return `<tr data-pid="${p.id}">
       <td>
         <input type="text" class="pr-name-input" data-pid="${p.id}" value="${(p.name||'').replace(/"/g,'&quot;')}">
-        <div style="font-size:10.5px;color:var(--text-3);margin-top:2px">${p.width_cm||'—'}cm · ${p.ply}ply · ${p.gsm||'—'}gsm</div>
+        <div style="font-size:10.5px;color:var(--text-3);margin-top:2px">${isRoll(p)?`${p.width_cm||'—'}cm · ${p.ply??'—'}ply · ${p.gsm||'—'}gsm`:`${typeLabel(p.type)} · ${AU(p)}`}</div>
       </td>
       <td><select class="pr-type pill-select" data-pid="${p.id}" style="background-color:${tc}1c;color:${tc}">
-        ${TYPES.map(t=>`<option value="${t}" ${p.type===t?'selected':''}>${t}</option>`).join('')}
+        ${TYPES.map(t=>`<option value="${t}" ${p.type===t?'selected':''}>${escHtml(typeLabel(t))}</option>`).join('')}
       </select></td>
-      <td>${p.width_cm??'—'}</td><td>${p.ply}</td><td>${p.gsm??'—'}</td>
-      <td class="num" style="color:${balColor};font-weight:600">${fmt(p.balance).toLocaleString()}kg</td>
-      <td class="num" style="color:var(--text-3)">${weighted>0?fmt(weighted).toLocaleString()+' kg/d':'—'}</td>
+      <td>${p.width_cm??'—'}</td><td>${p.ply??'—'}</td><td>${p.gsm??'—'}</td>
+      <td class="num" style="color:${balColor};font-weight:600">${fmt(p.balance).toLocaleString()} ${AU(p)}</td>
+      <td class="num" style="color:var(--text-3)">${weighted>0?fmt(weighted).toLocaleString()+' '+AU(p)+'/д':'—'}</td>
       <td><input type="number" class="pr-manual-input" data-pid="${p.id}" placeholder="e.g. 3000" value="${p.manual_monthly_rate||''}" min="0" step="10"></td>
-      <td class="num" style="color:${manualDaily?'var(--brand)':'var(--text-3)'};font-weight:${manualDaily?600:400}">${manualDaily?fmt(manualDaily).toLocaleString()+' kg/d':'—'}</td>
+      <td class="num" style="color:${manualDaily?'var(--brand)':'var(--text-3)'};font-weight:${manualDaily?600:400}">${manualDaily?fmt(manualDaily).toLocaleString()+' '+AU(p)+'/д':'—'}</td>
       <td>
         <select class="pr-priority pill-select" data-pid="${p.id}" style="background-color:${prioStyle[0]};color:${prioStyle[1]}">
           <option value="" ${!p.priority?'selected':''}>— None</option>
@@ -3262,10 +3400,10 @@ function renderPcSupStock(p){
   const st = supStockFor(p.id);
   if(!(st.total>0)){ host.innerHTML = ''; return; }
   host.innerHTML = `<div class="fc-sup" style="margin:0 0 12px">
-    <div class="fc-sup-h">🏭 Готово у поставщика: ${fmt(st.total).toLocaleString()} кг</div>
+    <div class="fc-sup-h">🏭 Готово у поставщика: ${fmt(st.total).toLocaleString()} ${AU(p)}</div>
     ${st.parts.map(x=>{ const inPlan = fcPlannedQty(p.id, x.sid, x.wh);
-      return `<div class="fc-sup-r" style="font-size:12px"><span>${escHtml(x.name)}${x.asOf?` <span style="color:var(--text-3)">· на ${x.asOf.slice(8,10)}.${x.asOf.slice(5,7)}</span>`:''}${inPlan?` <span class="fc-inplan">· 🚛 в плане ${fmt(inPlan).toLocaleString()} кг</span>`:''}</span>
-        <span style="display:flex;align-items:center;gap:6px;flex-shrink:0"><b>${fmt(x.kg).toLocaleString()} кг</b>${canEdit()?`<button class="fc-add" onclick="fcAddToTruck(${p.id},${x.sid},${escHtml(JSON.stringify(x.wh))})">＋ в машину</button>`:''}</span></div>`; }).join('')}
+      return `<div class="fc-sup-r" style="font-size:12px"><span>${escHtml(x.name)}${x.asOf?` <span style="color:var(--text-3)">· на ${x.asOf.slice(8,10)}.${x.asOf.slice(5,7)}</span>`:''}${inPlan?` <span class="fc-inplan">· 🚛 в плане ${fmt(inPlan).toLocaleString()} ${AU(products.find(x=>x.id===pcState.pid))}</span>`:''}</span>
+        <span style="display:flex;align-items:center;gap:6px;flex-shrink:0"><b>${fmt(x.kg).toLocaleString()} ${AU(p)}</b>${canEdit()?`<button class="fc-add" onclick="fcAddToTruck(${p.id},${x.sid},${escHtml(JSON.stringify(x.wh))})">＋ в машину</button>`:''}</span></div>`; }).join('')}
   </div>`;
 }
 function renderPcAnalytics(){
@@ -3286,12 +3424,12 @@ function renderPcAnalytics(){
   const outDays = new Set(ev.filter(e=>e.operation==='deduct').map(e=>e.date)).size;
   const kpi = (l,v,sub)=>`<div class="pc-stat"><div class="pc-stat-l">${l}</div><div class="pc-stat-v">${v}</div>${sub?`<div class="pc-note" style="margin-top:2px">${sub}</div>`:''}</div>`;
   document.getElementById('pcAnaKpis').innerHTML =
-    kpi('Приход с начала года', fmtKgT(ytdIn)) +
-    kpi('Расход с начала года', fmtKgT(ytdOut), pcYoySub(p.id, ytdOut) || (outDays ? outDays+' дн. с расходом' : '')) +
-    kpi('Средний расход в месяц', avgMonth>0 ? fmt(avgMonth).toLocaleString()+' кг' : '—', activeMonths.length ? 'по '+activeMonths.length+' мес. с расходом' : '') +
-    kpi('Расход за 30 дней', fmt(last30).toLocaleString()+' кг', trend===null ? 'прошлые 30 дн.: '+fmt(prev30).toLocaleString()+' кг' : (trend>=0?'▲ +':'▼ −')+Math.abs(trend)+'% к прошлым 30 дн.') +
+    kpi('Приход с начала года', fmtKgT(ytdIn, p)) +
+    kpi('Расход с начала года', fmtKgT(ytdOut, p), pcYoySub(p.id, ytdOut) || (outDays ? outDays+' дн. с расходом' : '')) +
+    kpi('Средний расход в месяц', avgMonth>0 ? fmt(avgMonth).toLocaleString()+' '+AU(products.find(x=>x.id===pcState.pid)) : '—', activeMonths.length ? 'по '+activeMonths.length+' мес. с расходом' : '') +
+    kpi('Расход за 30 дней', fmt(last30).toLocaleString()+' '+AU(products.find(x=>x.id===pcState.pid)), trend===null ? 'прошлые 30 дн.: '+fmt(prev30).toLocaleString()+' '+AU(products.find(x=>x.id===pcState.pid)) : (trend>=0?'▲ +':'▼ −')+Math.abs(trend)+'% к прошлым 30 дн.') +
     kpi('Пиковый месяц', peak ? peak.full : '—', peak ? fmt(peak.out).toLocaleString()+' кг расхода' : '') +
-    kpi('Нетто с начала года', (ytdIn-ytdOut>=0?'+':'')+fmt(ytdIn-ytdOut).toLocaleString()+' кг', 'приход минус расход');
+    kpi('Нетто с начала года', (ytdIn-ytdOut>=0?'+':'')+fmt(ytdIn-ytdOut).toLocaleString()+' '+AU(products.find(x=>x.id===pcState.pid)), 'приход минус расход');
   const yoy = pcPrevYear[p.id];   // undefined = ещё грузится, null = ошибка, {…} = данные
   if(yoy===undefined) loadPcPrevYear(p.id);
   const yoyOn = pcState.gran==='month' && yoy && yoy.total>0;
@@ -3300,7 +3438,7 @@ function renderPcAnalytics(){
   const rows = pcAggregate(pcState.gran);
   pcCharts.forEach(c=>{ try{ c.destroy(); }catch(e){} }); pcCharts = [];
   if(typeof Chart!=='undefined'){
-    const tipKg = c=>' '+c.dataset.label+': '+(c.parsed.y==null?'—':c.parsed.y.toLocaleString()+' кг');
+    const tipKg = c=>' '+c.dataset.label+': '+(c.parsed.y==null?'—':c.parsed.y.toLocaleString()+' '+AU(products.find(x=>x.id===pcState.pid)));
     const xOpts = { grid:{display:false}, ticks:{maxRotation:0, autoSkip:true, maxTicksLimit:14, color:'#5B6660', font:{size:11}} };
     const yOpts = { beginAtZero:true, grid:{color:'#EEF0ED'}, border:{display:false}, ticks:{color:'#8A938E', font:{size:11}, callback:v=>v>=1000?(v/1000)+'т':v} };
     pcCharts.push(new Chart(document.getElementById('pcFlowChart'), {
@@ -3357,11 +3495,11 @@ function renderPcMoves(){
   const opLabel = {add:'Приход +', deduct:'Расход −', update:'Установлено ='};
   const opColor = {add:PC_IN, deduct:PC_OUT, update:'var(--text-2)'};
   const sum = ev.filter(e=>e.operation!=='update').reduce((a,e)=>a+Number(e.quantity||0),0);
-  document.getElementById('pcMoveCount').textContent = ev.length+' записей с 1 января'+(pcState.moveFilter==='add'||pcState.moveFilter==='deduct' ? ' · всего '+fmt(sum).toLocaleString()+' кг' : '');
+  document.getElementById('pcMoveCount').textContent = ev.length+' записей с 1 января'+(pcState.moveFilter==='add'||pcState.moveFilter==='deduct' ? ' · всего '+fmt(sum).toLocaleString()+' '+AU(products.find(x=>x.id===pcState.pid)) : '');
   document.getElementById('pcHistory').innerHTML = ev.length ? ev.slice(0, pcState.moveLimit).map(r=>`<div class="pc-hist">
       <span style="color:var(--text-2);white-space:nowrap">${r.date}</span>
       <span style="flex:1;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.note||''}</span>
-      <span class="num" style="color:${opColor[r.operation]||'inherit'};font-weight:600;white-space:nowrap">${opLabel[r.operation]||r.operation} ${fmt(r.quantity).toLocaleString()} кг</span>
+      <span class="num" style="color:${opColor[r.operation]||'inherit'};font-weight:600;white-space:nowrap">${opLabel[r.operation]||r.operation} ${fmt(r.quantity).toLocaleString()} ${AU(r.products)}</span>
     </div>`).join('') : '<div class="empty" style="padding:10px">Нет записей</div>';
   document.getElementById('pcMoreBtn').classList.toggle('hidden', ev.length <= pcState.moveLimit);
 }
@@ -3381,25 +3519,26 @@ function openProductCard(pid){
   const reserved = (typeof reservedQtyFor==='function') ? reservedQtyFor(p.id) : 0;
 
   document.getElementById('pcTitle').textContent = p.name;
-  document.getElementById('pcSub').innerHTML = `${typeBadgeHtml(p.type)} <span>${p.width_cm??'—'} см · ${p.ply} сл · ${p.gsm??'—'} gsm</span>${p.priority?` <span>${p.priority==='high'?'🔴 High':p.priority==='medium'?'🟠 Medium':'⚪ Low'}</span>`:''}`;
+  document.querySelectorAll('.au-pc').forEach(e=>e.textContent = AU(p));
+  document.getElementById('pcSub').innerHTML = `${typeBadgeHtml(p.type)} <span>${isRoll(p)?`${p.width_cm??'—'} см · ${p.ply??'—'} сл · ${p.gsm??'—'} gsm`:`единица: ${AU(p)}`}</span>${p.priority?` <span>${p.priority==='high'?'🔴 High':p.priority==='medium'?'🟠 Medium':'⚪ Low'}</span>`:''}`;
 
   const daysColor = bal<=0 ? 'var(--red)' : days==null ? 'var(--text-2)' : days<7 ? 'var(--red)' : days<30 ? 'var(--amber)' : 'var(--green)';
   const stat = (l,v,c)=>`<div class="pc-stat"><div class="pc-stat-l">${l}</div><div class="pc-stat-v" ${c?`style="color:${c}"`:''}>${v}</div></div>`;
   document.getElementById('pcStats').innerHTML =
-    stat('Остаток', fmtKgT(bal), bal<=0?'var(--red)':'') +
-    stat('Расход / день', rate>0 ? fmt(rate).toLocaleString()+' кг'+(manual!=null?' <span style="font-size:10px;font-weight:500;color:var(--brand)">ручн.</span>':'') : '—') +
+    stat('Остаток', fmtKgT(bal, p), bal<=0?'var(--red)':'') +
+    stat('Расход / день', rate>0 ? fmt(rate).toLocaleString()+' '+AU(p)+(manual!=null?' <span style="font-size:10px;font-weight:500;color:var(--brand)">ручн.</span>':'') : '—') +
     stat('Хватит на', bal<=0 ? 'закончился' : days==null ? '∞' : days+' дн.', daysColor) +
-    stat('Расход за 30 дн.', u30>0 ? fmt(u30).toLocaleString()+' кг' : '—') +
-    (reserved>0 ? stat('В резерве', fmt(reserved).toLocaleString()+' кг', 'var(--amber)') : '') +
-    (pendQty>0 ? stat('Ожидается', '+'+fmt(pendQty).toLocaleString()+' кг', 'var(--brand)') : '');
+    stat('Расход за 30 дн.', u30>0 ? fmt(u30).toLocaleString()+' '+AU(p) : '—') +
+    (reserved>0 ? stat('В резерве', fmt(reserved).toLocaleString()+' '+AU(p), 'var(--amber)') : '') +
+    (pendQty>0 ? stat('Ожидается', '+'+fmt(pendQty).toLocaleString()+' '+AU(p), 'var(--brand)') : '');
 
   document.getElementById('pcPending').innerHTML = pend.length ? `<div style="background:#EFF6FF;border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;color:#1d4ed8">
-      🚚 ${[...pend].sort((a,b)=>(a.expected_date||'9999')<(b.expected_date||'9999')?-1:1).map(d=>`<b>+${fmt(d.quantity).toLocaleString()} кг</b> · ${escHtml(pendTruckName(d))} · ${escHtml(pendSupName(d))} · ${pendEtaTxt(d.expected_date)}`).join('<br>🚚 ')}
+      🚚 ${[...pend].sort((a,b)=>(a.expected_date||'9999')<(b.expected_date||'9999')?-1:1).map(d=>`<b>+${fmt(d.quantity).toLocaleString()} ${AU(d.products)}</b> · ${escHtml(pendTruckName(d))} · ${escHtml(pendSupName(d))} · ${pendEtaTxt(d.expected_date)}`).join('<br>🚚 ')}
     </div>` : '';
 
   document.getElementById('pc-id').value = p.id;
   document.getElementById('pc-name').value = p.name || '';
-  document.getElementById('pc-type').innerHTML = TYPES.map(t=>`<option value="${t}" ${t===p.type?'selected':''}>${t}</option>`).join('');
+  document.getElementById('pc-type').innerHTML = TYPES.map(t=>`<option value="${t}" ${t===p.type?'selected':''}>${escHtml(typeLabel(t))}</option>`).join('');
   document.getElementById('pc-width').value = p.width_cm ?? '';
   document.getElementById('pc-ply').value = p.ply ?? 1;
   document.getElementById('pc-gsm').value = p.gsm ?? '';
@@ -3444,10 +3583,10 @@ async function saveProductCard(){
     if(newBal!==null && Math.abs(newBal - fmt(Number(p.balance)||0)) > 0.0001){
       const { error: e2 } = await sb.from('stock_log').insert({
         product_id: id, operation:'update', quantity: newBal, date: todayISO(),
-        note: 'Корректировка из карточки товара (было '+fmt(Number(p.balance)||0).toLocaleString()+' кг)', user_id: me.id
+        note: 'Корректировка из карточки товара (было '+fmt(Number(p.balance)||0).toLocaleString()+' '+AU(p)+')', user_id: me.id
       });
       if(e2){ err.textContent = 'Параметры сохранены, но остаток не изменён: '+e2.message; await afterProductCardSave(); return; }
-      balMsg = ' · остаток '+fmt(newBal).toLocaleString()+' кг';
+      balMsg = ' · остаток '+fmt(newBal).toLocaleString()+' '+AU(p);
     }
     toast('Товар сохранён ✓'+balMsg);
     await afterProductCardSave();
@@ -3841,7 +3980,7 @@ function supStockFor(pid){
 function supStockCellHtml(pid){
   const st = supStockFor(pid);
   if(!(st.total>0)) return '<span style="color:var(--text-3)">—</span>';
-  const tip = st.parts.map(x=>x.name+': '+fmt(x.kg).toLocaleString()+' кг'+(x.asOf?' (на '+x.asOf.slice(8,10)+'.'+x.asOf.slice(5,7)+')':'')).join('\n');
+  const tip = st.parts.map(x=>x.name+': '+fmt(x.kg).toLocaleString()+' '+AU()+(x.asOf?' (на '+x.asOf.slice(8,10)+'.'+x.asOf.slice(5,7)+')':'')).join('\n');
   return `<span class="sup-cell" title="${escHtml(tip)}"><b>${fmt(st.total).toLocaleString()}</b>${st.parts.length>1?`<span class="sup-cell-n">${st.parts.length} скл.</span>`:`<span class="sup-cell-n">${escHtml(st.parts[0].name)}</span>`}</span>`;
 }
 
@@ -3890,7 +4029,7 @@ function renderSupWhOverview(){
       ${canEdit()?`<button class="ss-x" title="Очистить остаток этого склада" onclick="event.stopPropagation();ssClearWh(${x.sid}, ${escHtml(JSON.stringify(x.wh))})">🗑</button>`:''}
       <div class="ss-wh-sup">${escHtml(sup?.name||'?')}</div>
       <div class="ss-wh-name">🏭 ${escHtml(whName(x.wh))}</div>
-      <div class="ss-wh-meta"><b style="color:var(--text)">${fmt(x.kg).toLocaleString()} кг</b> · ${x.n} поз.${x.unm?` · <span style="color:var(--amber)">не сопост. ${x.unm}</span>`:''}</div>
+      <div class="ss-wh-meta"><b style="color:var(--text)">${fmt(x.kg).toLocaleString()} ${AU()}</b> · ${x.n} поз.${x.unm?` · <span style="color:var(--amber)">не сопост. ${x.unm}</span>`:''}</div>
       <div class="ss-wh-meta" style="${old?'color:var(--amber)':''}">на ${x.asOf ? new Date(x.asOf+'T00:00:00').toLocaleDateString('ru-RU') : '—'}${old?' · ⚠️ старше недели':''}</div>
     </div>`;
   }).join('');
@@ -4198,7 +4337,7 @@ function ssRenderPreview(){
   }).join('') || '<tr><td colspan="5" class="empty">Строк нет</td></tr>';
   const matched = ssPreviewRows.filter(r=>r.product_id);
   const totalKg = ssPreviewRows.reduce((s,r)=>s+r.qtyRaw*mult,0);
-  document.getElementById('ssPreviewInfo').textContent = `сопоставлено ${matched.length} из ${ssPreviewRows.length} · всего ${fmt(totalKg).toLocaleString()} кг`
+  document.getElementById('ssPreviewInfo').textContent = `сопоставлено ${matched.length} из ${ssPreviewRows.length} · всего ${fmt(totalKg).toLocaleString()} ${AU()}`
     + (ssPreviewRows.length>matched.length ? ' · жёлтые строки не будут учтены в расчёте' : '');
 }
 function ssCancelPreview(){ ssPreviewRows = null; document.getElementById('ssPreview').classList.add('hidden'); document.getElementById('ssStatus').textContent=''; }
@@ -4334,7 +4473,7 @@ function renderSupPlan(){
   const asOf = rowsAll.length ? rowsAll.map(r=>r.as_of).sort().pop() : null;
   const unmatched = rowsAll.filter(r=>!r.product_id);
   document.getElementById('ssStockInfo').textContent = rowsAll.length
-    ? `${sup?.name||''} · ${wh==='__all'?'все склады':'склад «'+whName(wh)+'»'} на ${new Date(asOf+'T00:00:00').toLocaleDateString('ru-RU')}: ${rowsAll.length} позиций, ${fmt(rowsAll.reduce((s,r)=>s+Number(r.quantity),0)).toLocaleString()} кг`
+    ? `${sup?.name||''} · ${wh==='__all'?'все склады':'склад «'+whName(wh)+'»'} на ${new Date(asOf+'T00:00:00').toLocaleDateString('ru-RU')}: ${rowsAll.length} позиций, ${fmt(rowsAll.reduce((s,r)=>s+Number(r.quantity),0)).toLocaleString()} ${AU()}`
       + (unmatched.length ? ` · не сопоставлено ${unmatched.length}` : '')
       + ((Date.now()-new Date(asOf+'T00:00:00'))/86400000 > 7 ? ' · ⚠️ данные старше недели' : '')
     : '';
@@ -4423,7 +4562,7 @@ function ssRenderEditStock(){
   m.innerHTML = `<div class="fc-add-box ss-ed-box">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px">
       <div><div style="font-size:15px;font-weight:700">✎ Остаток поставщика</div>
-        <div class="pc-note" style="margin:2px 0 0">${escHtml(sup?.name||'')} · ${multi?'все склады':'склад «'+escHtml(whName(ssEd.wh))+'»'} · ${live.length} строк, ${fmt(total).toLocaleString()} кг</div></div>
+        <div class="pc-note" style="margin:2px 0 0">${escHtml(sup?.name||'')} · ${multi?'все склады':'склад «'+escHtml(whName(ssEd.wh))+'»'} · ${live.length} строк, ${fmt(total).toLocaleString()} ${AU()}</div></div>
       <button class="ss-x" onclick="ssCloseEditStock()" style="font-size:16px">✕</button>
     </div>
     <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px">
@@ -4452,7 +4591,7 @@ function ssRenderEditStock(){
 function ssEdTotals(){
   if(!ssEd) return; const live = ssEd.rows.filter(r=>!r.del), sup = suppliers.find(s=>s.id===ssEd.sid);
   const n = document.querySelector('#ssEdModal .ss-ed-box > div .pc-note');
-  if(n) n.textContent = `${sup?.name||''} · ${ssEd.wh==='__all'?'все склады':'склад «'+whName(ssEd.wh)+'»'} · ${live.length} строк, ${fmt(live.reduce((s,r)=>s+(Number(r.quantity)||0),0)).toLocaleString()} кг`;
+  if(n) n.textContent = `${sup?.name||''} · ${ssEd.wh==='__all'?'все склады':'склад «'+whName(ssEd.wh)+'»'} · ${live.length} строк, ${fmt(live.reduce((s,r)=>s+(Number(r.quantity)||0),0)).toLocaleString()} ${AU()}`;
 }
 function ssEdDel(i){ const r = ssEd.rows[i]; if(r.id) r.del = true; else ssEd.rows.splice(i,1); ssRenderEditStock(); }
 function ssEdAdd(){
@@ -4582,28 +4721,28 @@ function renderSupTrucks(){
   // товары поставщика для «добавить»: сначала с остатком
   const addOpts = Object.keys(ready).map(Number).map(pid=>({ p:P(pid), left:(ready[pid]||0)-(used[pid]||0) })).filter(x=>x.p)
     .sort((a,b)=> (b.left>0)-(a.left>0) || productOrderCmp(a.p,b.p))
-    .map(x=>`<option value="${x.p.id}">${escHtml(ssTruckLabel(x.p))} — свободно ${fmt(Math.max(0,x.left)).toLocaleString()} кг</option>`).join('');
+    .map(x=>`<option value="${x.p.id}">${escHtml(ssTruckLabel(x.p))} — свободно ${fmt(Math.max(0,x.left)).toLocaleString()} ${AU()}</option>`).join('');
 
   host.innerHTML = `
     <div class="ss-sum">
       <span>Машин: <b>${trucks.length}</b></span>
-      <span>Всего: <b>${fmt(totalKg).toLocaleString()} кг</b></span>
-      <span>Необходимое: <b>${fmt(sumKind('need')).toLocaleString()} кг</b></span>
-      ${sumKind('top')>0?`<span>Догрузка: <b>${fmt(sumKind('top')).toLocaleString()} кг</b></span>`:''}
-      ${sumKind('manual')>0?`<span>Добавлено вручную: <b>${fmt(sumKind('manual')).toLocaleString()} кг</b></span>`:''}
+      <span>Всего: <b>${fmt(totalKg).toLocaleString()} ${AU()}</b></span>
+      <span>Необходимое: <b>${fmt(sumKind('need')).toLocaleString()} ${AU()}</b></span>
+      ${sumKind('top')>0?`<span>Догрузка: <b>${fmt(sumKind('top')).toLocaleString()} ${AU()}</b></span>`:''}
+      ${sumKind('manual')>0?`<span>Добавлено вручную: <b>${fmt(sumKind('manual')).toLocaleString()} ${AU()}</b></span>`:''}
     </div>
     ${ssEdit?`<div class="pc-note" style="color:var(--brand)">✎ План изменён вручную. <a href="#" onclick="ssResetEdit();return false">↺ Вернуть расчёт</a></div>`:''}
     ${over.length?`<div class="pc-note" style="color:var(--red)">⚠️ Больше, чем готово у поставщика: ${over.map(pid=>escHtml(ssTruckLabel(P(pid)))+' ('+fmt(used[pid]).toLocaleString()+' из '+fmt(ready[pid]||0).toLocaleString()+' кг)').join('; ')}</div>`:''}
-    ${!ssEdit && plan.shortNeed>0?`<div class="pc-note" style="color:var(--amber)">У поставщика не хватает ещё ${fmt(plan.shortNeed).toLocaleString()} кг до нашей цели по этим позициям.</div>`:''}
+    ${!ssEdit && plan.shortNeed>0?`<div class="pc-note" style="color:var(--amber)">У поставщика не хватает ещё ${fmt(plan.shortNeed).toLocaleString()} ${AU()} до нашей цели по этим позициям.</div>`:''}
     ${!ssEdit && lastTotal < capKg-1 ? `<div class="pc-note">Последняя машина загружена на ${Math.round(lastTotal/capKg*100)}% — ${document.getElementById('ssFill').value==='fill' ? 'больше догрузить нечем (у поставщика закончились нужные нам позиции).' : 'можно включить «Догружать до полной».'}</div>`:''}
     <div class="ss-trucks">${trucks.map((t,ti)=>{
       const tot = t.lines.reduce((a,l)=>a+(Number(l.qty)||0),0), pct = Math.round(tot/capKg*100), isOver = tot > capKg + 0.5;
       return `<div class="ss-truck${isOver?' ss-over':''}">
         <div class="ss-truck-h"><b>🚛 Машина ${ti+1}</b>
-          <span style="display:flex;align-items:center;gap:8px"><span style="${isOver?'color:var(--red);font-weight:700':''}">${fmt(tot).toLocaleString()} кг · ${pct}%</span>
+          <span style="display:flex;align-items:center;gap:8px"><span style="${isOver?'color:var(--red);font-weight:700':''}">${fmt(tot).toLocaleString()} ${AU()} · ${pct}%</span>
           <button class="ss-x" title="Удалить машину" onclick="ssDelTruck(${ti})">🗑</button></span></div>
         <div class="ss-bar ${isOver?'over':(tot<capKg-1?'part':'')}"><span style="width:${Math.min(100,tot/capKg*100)}%"></span></div>
-        ${isOver?`<div class="pc-note" style="color:var(--red);margin:-4px 0 6px">Перегруз на ${fmt(tot-capKg).toLocaleString()} кг</div>`:''}
+        ${isOver?`<div class="pc-note" style="color:var(--red);margin:-4px 0 6px">Перегруз на ${fmt(tot-capKg).toLocaleString()} ${AU()}</div>`:''}
         ${t.lines.map((l,li)=>{ const p = P(l.pid);
           return `<div class="ss-line ss-line-e">
             <span class="ss-lbl">${escHtml(ssTruckLabel(p))}${l.kind==='need'?'<span class="ss-tag need">нужно</span>':l.kind==='top'?'<span class="ss-tag top">догрузка</span>':'<span class="ss-tag man">вручную</span>'}</span>
@@ -4727,16 +4866,16 @@ function fcAddToTruck(pid, sid, wh){
     </div>
     <div style="font-size:13px;font-weight:600;margin-bottom:8px">${escHtml(ssTruckLabel(p))}</div>
     <div class="fc-add-stats">
-      <div><span>Готово у поставщика</span><b>${fmt(readyAll).toLocaleString()} кг</b></div>
-      <div><span>Уже в плане</span><b>${fmt(used).toLocaleString()} кг</b></div>
-      <div><span>Нужно до цели</span><b style="color:${need>0?'var(--red)':'inherit'}">${need>0?fmt(need).toLocaleString()+' кг':'—'}</b></div>
+      <div><span>Готово у поставщика</span><b>${fmt(readyAll).toLocaleString()} ${AU()}</b></div>
+      <div><span>Уже в плане</span><b>${fmt(used).toLocaleString()} ${AU()}</b></div>
+      <div><span>Нужно до цели</span><b style="color:${need>0?'var(--red)':'inherit'}">${need>0?fmt(need).toLocaleString()+' '+AU():'—'}</b></div>
     </div>
     ${free<=0?`<div class="pc-note" style="color:var(--amber);margin:-4px 0 10px">Весь готовый остаток этого склада уже в расчёте машин. Можно добавить больше вручную — программа предупредит.</div>`:''}
     <div class="form-row"><label>Сколько добавить, кг (свободно ${fmt(free).toLocaleString()})</label>
       <input type="number" id="fcAddQty" min="0" step="${step}" value="${Math.round(def)}"></div>
     <div class="form-row"><label>В какую машину</label><select id="fcAddTruck">
       <option value="auto">Автоматически — куда поместится</option>
-      ${trucks.map((t,i)=>`<option value="${i}">Машина ${i+1} — свободно ${fmt(Math.max(0,capKg-tot(t))).toLocaleString()} кг</option>`).join('')}
+      ${trucks.map((t,i)=>`<option value="${i}">Машина ${i+1} — свободно ${fmt(Math.max(0,capKg-tot(t))).toLocaleString()} ${AU()}</option>`).join('')}
       <option value="new">Новая машина</option>
     </select></div>
     <div class="auth-error" id="fcAddErr"></div>
@@ -4754,7 +4893,7 @@ function fcConfirmAdd(){
   const qty = Math.round(parseFloat(document.getElementById('fcAddQty').value)||0);
   const err = document.getElementById('fcAddErr');
   if(!(qty>0)){ err.textContent = 'Укажите количество.'; return; }
-  if(qty > c.free + 0.5 && !confirm(`У поставщика свободно только ${fmt(c.free).toLocaleString()} кг. Всё равно добавить ${fmt(qty).toLocaleString()} кг?`)) return;
+  if(qty > c.free + 0.5 && !confirm(`У поставщика свободно только ${fmt(c.free).toLocaleString()} ${AU()}. Всё равно добавить ${fmt(qty).toLocaleString()} ${AU()}?`)) return;
   const k = ssKey(c.sid, c.wh);
   const trucks = JSON.parse(JSON.stringify(fcGetPlanTrucks(c.sid, c.wh)));
   const tot = t=> t.lines.reduce((a,l)=>a+(Number(l.qty)||0),0);
@@ -4773,7 +4912,7 @@ function fcConfirmAdd(){
   try{ localStorage.setItem('ss_plan_edits', JSON.stringify(ssEditStore)); }catch(e){}
   const sup = suppliers.find(x=>x.id===c.sid);
   fcCloseAdd();
-  toast(`Добавлено ${fmt(qty).toLocaleString()} кг → ${sup?.name||''} · ${whName(c.wh)}, машина ${[...touched].join(', ')}. Поставки создаются в «Склад поставщика».`);
+  toast(`Добавлено ${fmt(qty).toLocaleString()} ${AU()} → ${sup?.name||''} · ${whName(c.wh)}, машина ${[...touched].join(', ')}. Поставки создаются в «Склад поставщика».`);
   renderForecast();
   if(document.getElementById('pane-supstock')?.classList.contains('active')) renderSupPlan();
   const pc = document.getElementById('productCardModal');
@@ -4929,7 +5068,7 @@ function buildDeliveryReport(){
     <div class="kpi">Позиций<b>${rows.length}</b></div>
     ${late?`<div class="kpi late">Просрочено<b>${late}</b></div>`:''}
   </div>
-  <div class="types">${Object.entries(byType).sort((a,b)=>b[1]-a[1]).map(([t,v])=>`${escHtml(t)}: <b>${kg(v)} кг</b>`).join(' · ')}</div>
+  <div class="types">${Object.entries(byType).sort((a,b)=>b[1]-a[1]).map(([t,v])=>`${escHtml(t)}: <b>${kg(v)} ${AU()}</b>`).join(' · ')}</div>
   ${body}
   <div class="foot">Сформировано в SoftStock · ${today.toLocaleString('ru-RU')}</div>
 </div>
@@ -5328,7 +5467,7 @@ function dynSpark(pid){
   const mx = Math.max(...vals, 1), W = 7*14, H = 26;
   return `<svg width="${W}" height="${H+10}" class="dyn-spark" aria-label="расход по месяцам">${vals.map((v,i)=>{ const h = Math.max(1, v/mx*H), x = i*14+2;
     const isCur = i===6, isBase = i===3||i===4, isLast = i===5;
-    return `<rect x="${x}" y="${H-h}" width="10" height="${h}" rx="2" fill="${isCur?'#9DB8EE':isLast?'#2F6FDB':isBase?'#8A938E':'#C9CFCB'}"><title>${isCur?'текущий по темпу':ymLabel([...months][i],true)}: ${fmtI(v).toLocaleString()} кг</title></rect>`; }).join('')}
+    return `<rect x="${x}" y="${H-h}" width="10" height="${h}" rx="2" fill="${isCur?'#9DB8EE':isLast?'#2F6FDB':isBase?'#8A938E':'#C9CFCB'}"><title>${isCur?'текущий по темпу':ymLabel([...months][i],true)}: ${fmtI(v).toLocaleString()} ${AU()}</title></rect>`; }).join('')}
     <text x="0" y="${H+9}" font-size="7.5" fill="#8A938E">${ymLabel(months[0])}</text><text x="${W}" y="${H+9}" font-size="7.5" fill="#8A938E" text-anchor="end">сейч.</text></svg>`;
 }
 function dynNormHint(p){
@@ -5337,7 +5476,7 @@ function dynNormHint(p){
   const fact = pace>0 ? (lastF + pace)/2 : lastF;
   if(!(fact>0)) return `${fmtI(man).toLocaleString()}`;
   const d = (fact-man)/man;
-  return Math.abs(d) >= dynCfg.pct/100 ? `<span title="Ручная норма ${fmtI(man).toLocaleString()} кг/мес, факт ~${fmtI(fact).toLocaleString()}">${fmtI(man).toLocaleString()} <b style="color:var(--amber)">→ ~${fmtI(fact).toLocaleString()}?</b></span>` : `${fmtI(man).toLocaleString()} ✓`;
+  return Math.abs(d) >= dynCfg.pct/100 ? `<span title="Ручная норма ${fmtI(man).toLocaleString()} ${AU()}/мес, факт ~${fmtI(fact).toLocaleString()}">${fmtI(man).toLocaleString()} <b style="color:var(--amber)">→ ~${fmtI(fact).toLocaleString()}?</b></span>` : `${fmtI(man).toLocaleString()} ✓`;
 }
 
 function dynFillSelects(){
@@ -5388,7 +5527,7 @@ async function renderDynamics(){
   const curNA = (A==='cur'||B==='cur'||A==='M:'+c.cur||B==='M:'+c.cur) && !(i<=c.k && i!==DYN_END);
   document.getElementById('dynLegend').innerHTML = `Реперные точки — расход накопительно с 1-го числа <b>на 5-е, 10-е, 15-е, 20-е, 25-е</b> и <b>за весь месяц</b> (итог виден 1-го). Сравниваются одинаковые точки разных месяцев. `
     + `Сейчас ${c.k>=0?`пройдена точка <b>${cpShort(c.k)}</b>`:'текущий месяц ещё до 5-го — смотрим итог прошлого'}. `
-    + `Статус: <b>подтверждено</b>, если ${ymLabel(c.last)} целиком и ${ymLabel(c.cur)} ${c.k>=0?cpName(c.k):''} отличаются от базы (${ymLabel(c.b2)}–${ymLabel(c.b1)} на ту же точку) в одну сторону на ${dynCfg.pct}% и больше. Учитываются позиции от ${fmtI(dynCfg.min).toLocaleString()} кг/мес.`
+    + `Статус: <b>подтверждено</b>, если ${ymLabel(c.last)} целиком и ${ymLabel(c.cur)} ${c.k>=0?cpName(c.k):''} отличаются от базы (${ymLabel(c.b2)}–${ymLabel(c.b1)} на ту же точку) в одну сторону на ${dynCfg.pct}% и больше. Учитываются позиции от ${fmtI(dynCfg.min).toLocaleString()} ${AU()}/мес.`
     + (curNA ? `<br><b style="color:var(--amber)">Точка «${cpShort(i)}» в текущем месяце ещё не наступила — для текущего месяца выберите ${c.k>=0?cpShort(c.k):'другую точку'} или раньше.</b>` : '');
   // KPI
   const all = products.filter(p=>dynMap[p.id]).map(p=>dynStatus(p.id).code);
@@ -5435,7 +5574,7 @@ function renderPcDyn(p){
       const b = base(i), dd = cmp && b>0 ? (v-b)/b : null;
       return `<td class="num${i===k?' dyn-now':''}">${fmtI(v).toLocaleString()}${cmp?`<br><small style="color:${col(dd)};font-weight:600">${pctTxt(dd)}</small>`:''}</td>`; }).join('')}</tr>`;
   const large = dynLarge.filter(l=>l.product_id===pid);
-  const sum = k>=0 ? `На ${cpShort(k)} ${ymLabel(c.cur)}: <b>${fmtI(s.curK).toLocaleString()} кг</b> — к ${ymLabel(c.last)} на ту же дату <b style="color:${col(s.dm)}">${pctTxt(s.dm)}</b>, к базе <b style="color:${col(s.dc)}">${pctTxt(s.dc)}</b>.` : `Текущий месяц — до 5-го числа, первая точка будет 5-го. ${ymLabel(c.last)} целиком к базе: <b style="color:${col(s.dl)}">${pctTxt(s.dl)}</b>.`;
+  const sum = k>=0 ? `На ${cpShort(k)} ${ymLabel(c.cur)}: <b>${fmtI(s.curK).toLocaleString()} ${AU(products.find(x=>x.id===pcState.pid))}</b> — к ${ymLabel(c.last)} на ту же дату <b style="color:${col(s.dm)}">${pctTxt(s.dm)}</b>, к базе <b style="color:${col(s.dc)}">${pctTxt(s.dc)}</b>.` : `Текущий месяц — до 5-го числа, первая точка будет 5-го. ${ymLabel(c.last)} целиком к базе: <b style="color:${col(s.dl)}">${pctTxt(s.dl)}</b>.`;
   host.innerHTML = `<div class="dyn-card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
       <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text-2)">⇅ Динамика расхода — реперные точки, кг с 1-го числа</div>${dynBadge(s.code)}</div>
@@ -5448,7 +5587,7 @@ function renderPcDyn(p){
     </tbody></table></div>
     <div class="pc-note" style="margin:4px 0 0">Процент — отличие от базы в той же точке. Выделена последняя пройденная точка.</div>
     ${Number(p.manual_monthly_rate)>0?`<div class="pc-note" style="margin:6px 0 0">Ручная норма: ${dynNormHint(p)}</div>`:''}
-    ${large.length?`<div class="pc-note" style="margin:6px 0 0">Вне статистики (крупные разовые отгрузки): ${large.slice(0,4).map(l=>shRu(l.d)+' — '+fmtI(l.qty).toLocaleString()+' кг').join('; ')}${large.length>4?' …':''}</div>`:''}
+    ${large.length?`<div class="pc-note" style="margin:6px 0 0">Вне статистики (крупные разовые отгрузки): ${large.slice(0,4).map(l=>shRu(l.d)+' — '+fmtI(l.qty).toLocaleString()+' '+AU(products.find(x=>x.id===pcState.pid))).join('; ')}${large.length>4?' …':''}</div>`:''}
   </div>`;
 }
 // Orders — колонка «Динамика»
@@ -5489,7 +5628,7 @@ function dynPrint(){
     table{ width:100%; border-collapse:collapse } th,td{ border:1px solid #bbb; padding:3px 5px; vertical-align:middle; text-align:left } th{ background:#f2f2f2; font-size:8.5pt } td.r,th.r{ text-align:right } tr{ break-inside:avoid } thead{ display:table-header-group }
     @media print{ .bar{ display:none } .doc{ padding:0 } th,rect{ -webkit-print-color-adjust:exact; print-color-adjust:exact } }
   </style></head><body><div class="bar"><span>Для PDF выберите «Сохранить как PDF».</span><span><button onclick="window.print()">🖨 Печать / PDF</button></span></div>
-  <div class="doc"><h1>Динамика расхода</h1><div class="muted">${escHtml(st.options[st.selectedIndex].text)} · точка: ${escHtml(cpName(i))} · А: ${escHtml(dynPointLabel(A))} · Б: ${escHtml(dynPointLabel(B))} · порог ±${dynCfg.pct}%, от ${fmtI(dynCfg.min).toLocaleString()} кг/мес · крупные разовые отгрузки исключены · ${new Date().toLocaleString('ru-RU')}</div>
+  <div class="doc"><h1>Динамика расхода</h1><div class="muted">${escHtml(st.options[st.selectedIndex].text)} · точка: ${escHtml(cpName(i))} · А: ${escHtml(dynPointLabel(A))} · Б: ${escHtml(dynPointLabel(B))} · порог ±${dynCfg.pct}%, от ${fmtI(dynCfg.min).toLocaleString()} ${AU()}/мес · крупные разовые отгрузки исключены · ${new Date().toLocaleString('ru-RU')}</div>
   <table><thead><tr><th>Товар</th><th>Тип</th><th>6 мес. + текущий</th><th class="r">А</th><th class="r">Б</th><th class="r">Изм.</th><th>Статус</th></tr></thead><tbody>${body||'<tr><td colspan="7">Нет позиций</td></tr>'}</tbody></table></div>
   <script>setTimeout(function(){ window.print(); }, 400);<\/script></body></html>`;
   const w = window.open('', '_blank'); if(!w){ toast('Разрешите всплывающие окна для сайта', true); return; }
