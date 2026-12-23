@@ -24,9 +24,11 @@ let MTYPES = {
 };
 // значки типов (запасные; из базы берётся material_types.icon)
 const TYPE_ICON = { 'Napkins':'🍽️','Facial Tissue':'🤧','Toilet Paper':'🧻','Towels':'🧼','Dispenser':'🔄','Other':'📎',
-  'Spunlace':'🧵','Lotion':'🧴','Cap':'🔘','Valve':'🔓','Clear Valve':'🫧','Label':'🏷️','Plank':'🎞️','Carton':'📦','Fragrance':'🌸' };
+  'Spunlace':'🧵','Lotion':'🧴','Cap':'🔘','Valve':'🔓','Clear Valve':'🫧','Label':'🏷️','Plank':'🎞️','Carton':'📦','Fragrance':'🌸',
+  'Polypropylene':'⚪','Colorant':'🎨','Wick':'🧶','CS Label':'🏷️','CS Container':'🫙','CS Carton':'📦' };
 const TYPE_LABEL_FALLBACK = { 'Lotion':'Лосьон','Cap':'Крышки','Valve':'Клапаны Open','Clear Valve':'Прозрачный клапан',
-  'Label':'Этикетки','Plank':'Плёнка','Carton':'Картон','Fragrance':'Отдушка' };
+  'Label':'Этикетки','Plank':'Плёнка','Carton':'Картон','Fragrance':'Отдушка',
+  'Polypropylene':'Полипропилен','Colorant':'Краситель','Wick':'Фитиль','CS Label':'Этикетка','CS Container':'Тара','CS Carton':'Картон' };
 const PAPER_LIKE = new Set(['Napkins','Facial Tissue','Toilet Paper','Towels','Dispenser','Spunlace','Other']);
 let curWS = (()=>{ try{ return localStorage.getItem('ss_ws') || 'paper'; }catch(e){ return 'paper'; } })();
 let allProducts = [], allStockLog = [], allDeliveries = [], allReservations = [];
