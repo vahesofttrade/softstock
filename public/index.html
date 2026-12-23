@@ -188,6 +188,10 @@
             <input type="date" id="lvlAsOf" onchange="onLvlAsOfChange()" style="border:none;background:transparent;font-size:13px;font-family:inherit;outline:none">
             <button class="btn btn-ghost btn-sm" onclick="resetLvlAsOf()">Сегодня</button>
           </div>
+          <div class="pill-row hidden" style="margin:0" id="lvlViewToggle">
+            <span class="pill" id="lvlViewTable" onclick="setLvlView('table')">📋 Таблица</span>
+            <span class="pill" id="lvlViewPics" onclick="setLvlView('pics')">🖼 Картинки</span>
+          </div>
           <div class="pill-row" style="margin:0">
             <span class="pill" id="lvlRateWeighted" onclick="setLvlRate('weighted')">📊 Взвеш.</span>
             <span class="pill" id="lvlRateManual" onclick="setLvlRate('manual')">✏️ Ручная</span>
@@ -216,6 +220,7 @@
 
       <div style="margin-bottom:10px"><input id="lvlSearch" placeholder="🔍 Поиск..." oninput="renderLevels()" style="padding:8px 12px;font-size:13px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);outline:none;width:240px"></div>
 
+      <div id="lvlPics" class="hidden"></div>
       <div class="card" style="padding:0;overflow-x:auto">
         <table id="levelsTable">
           <thead><tr>

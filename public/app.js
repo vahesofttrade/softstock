@@ -1357,7 +1357,172 @@ function lvlFilteredSortedRows(){
   return rows;
 }
 
+
+// ---------------------------------------------------------------
+// STOCK LEVELS — вид «Картинки» (цеха влажных салфеток и ватных палочек)
+// Рисунок заполняется по остатку относительно нормы запаса:
+// норма = products.stock_norm, а если не задана — расход/день × 60 дней.
+// ---------------------------------------------------------------
+let lvlView = (()=>{ try{ return localStorage.getItem('ss_lvl_view') || 'table'; }catch(e){ return 'table'; } })();
+let lvlPicSel = null;
+const PIC_WS = new Set(['wetwipes','cottonswabs']);
+const STOCK_NORM_DAYS = 60;
+const PIC_KIND = { 'Lotion':'barrel', 'Spunlace':'roll', 'Plank':'roll', 'Cap':'pieces', 'Valve':'pieces', 'Clear Valve':'pieces',
+  'Label':'labels', 'CS Label':'labels', 'Carton':'boxes', 'CS Carton':'boxes', 'Fragrance':'bottle',
+  'Polypropylene':'sack', 'Colorant':'can', 'Wick':'bobbin', 'CS Container':'jars' };
+function setLvlView(v){ lvlView = v; try{ localStorage.setItem('ss_lvl_view', v); }catch(e){} renderLevels(); }
+function stockNorm(r){
+  const n = Number(r.p.stock_norm);
+  if(n>0) return { v:n, manual:true };
+  return { v: r.daily>0 ? r.daily*STOCK_NORM_DAYS : 0, manual:false };
+}
+function picStatus(r){
+  if(r.balance<=0) return { t:'Нет', c:'var(--red)', bg:'#FCEBEB' };
+  if(!(r.daily>0)) return { t:'Нет расхода', c:'var(--text-2)', bg:'var(--surface-2,#f1f1ef)' };
+  const d = r.balance/r.daily;
+  if(d<14) return { t:'Мало', c:'var(--red)', bg:'#FCEBEB' };
+  if(d<30) return { t:'Заказать', c:'var(--amber)', bg:'#FAEEDA' };
+  return { t:'Норма', c:'var(--green)', bg:'#EAF3DE' };
+}
+// рисунок сырья; pct 0..1 — заполнение
+function picSvg(kind, pct, color, w, uid){
+  const p = Math.max(0, Math.min(1, pct)), g = '#8a8f98', h = Math.round(w*100/120);
+  const clip = 'pc'+uid;
+  let s = `<svg width="${w}" height="${h}" viewBox="0 0 120 100" aria-hidden="true">`;
+  const fillRect = (top, bot, path) => { const y = bot-(bot-top)*p;
+    return `<defs><clipPath id="${clip}">${path}</clipPath></defs><rect x="0" y="${y}" width="120" height="${bot-y+6}" fill="${color}" clip-path="url(#${clip})"/>`; };
+  if(kind==='barrel'){
+    const body = '<rect x="30" y="14" width="60" height="78" rx="10"/>';
+    s += fillRect(18, 90, body) + `<rect x="30" y="14" width="60" height="78" rx="10" fill="none" stroke="${g}" stroke-width="1.6"/>
+      <line x1="30" y1="34" x2="90" y2="34" stroke="${g}" stroke-width="1.3"/><line x1="30" y1="72" x2="90" y2="72" stroke="${g}" stroke-width="1.3"/>
+      <rect x="54" y="8" width="12" height="7" rx="1.5" fill="none" stroke="${g}" stroke-width="1.3"/>`;
+  } else if(kind==='bottle' || kind==='can'){
+    const body = kind==='bottle'
+      ? '<path d="M50 14h20v14c10 4 14 10 14 18v38a6 6 0 0 1-6 6H42a6 6 0 0 1-6-6V46c0-8 4-14 14-18z"/>'
+      : '<rect x="28" y="24" width="64" height="66" rx="6"/>';
+    s += fillRect(kind==='bottle'?36:26, 90, body) + body.replace('/>', ` fill="none" stroke="${g}" stroke-width="1.6"/>`);
+    s += kind==='bottle' ? `<rect x="48" y="7" width="24" height="8" rx="2" fill="none" stroke="${g}" stroke-width="1.3"/>`
+      : `<ellipse cx="60" cy="24" rx="32" ry="5" fill="var(--surface,#fff)" stroke="${g}" stroke-width="1.3"/><path d="M40 18 q20 -14 40 0" fill="none" stroke="${g}" stroke-width="1.3"/>`;
+  } else if(kind==='sack'){
+    const body = '<path d="M38 20 L82 20 L90 40 Q96 70 86 90 L34 90 Q24 70 30 40 Z"/>';
+    s += fillRect(24, 90, body) + body.replace('/>', ` fill="none" stroke="${g}" stroke-width="1.6"/>`) +
+      `<path d="M40 20 Q60 10 80 20" fill="none" stroke="${g}" stroke-width="1.3"/><text x="60" y="66" text-anchor="middle" font-size="12" font-weight="700" fill="${p>0.45?'#fff':g}">PP</text>`;
+  } else if(kind==='roll' || kind==='bobbin'){
+    const r = 12 + 30*p;
+    if(kind==='bobbin') s += `<rect x="22" y="6" width="76" height="6" rx="2" fill="none" stroke="${g}" stroke-width="1.3"/><rect x="22" y="88" width="76" height="6" rx="2" fill="none" stroke="${g}" stroke-width="1.3"/>`;
+    s += kind==='bobbin'
+      ? `<rect x="${60-r}" y="12" width="${2*r}" height="76" fill="${color}" stroke="${g}" stroke-width="1.2"/>${[0.25,0.5,0.75].map(f=>`<line x1="${60-r}" y1="${12+76*f}" x2="${60+r}" y2="${12+76*f}" stroke="${g}" stroke-width="0.6" opacity="0.6"/>`).join('')}<rect x="54" y="12" width="12" height="76" fill="var(--surface,#fff)" stroke="${g}" stroke-width="1.2"/>`
+      : `<circle cx="60" cy="50" r="${r}" fill="${color}" stroke="${g}" stroke-width="1.3"/><circle cx="60" cy="50" r="${r*0.66}" fill="none" stroke="${g}" stroke-width="0.6" opacity="0.6"/><circle cx="60" cy="50" r="${r*0.36}" fill="none" stroke="${g}" stroke-width="0.6" opacity="0.6"/><circle cx="60" cy="50" r="9" fill="var(--surface,#fff)" stroke="${g}" stroke-width="1.3"/>`;
+  } else if(kind==='pieces' || kind==='jars'){
+    const n = Math.round(15*p);
+    for(let i=0;i<15;i++){
+      const x = 24+(i%5)*18, y = 30+Math.floor(i/5)*18, on = i<n;
+      s += kind==='jars'
+        ? `<rect x="${x-6}" y="${y-7}" width="12" height="14" rx="2" fill="${on?color:'none'}" stroke="${g}" stroke-width="1" ${on?'':'stroke-dasharray="2 2"'}/><rect x="${x-4}" y="${y-9}" width="8" height="3" fill="none" stroke="${g}" stroke-width="0.8"/>`
+        : `<circle cx="${x}" cy="${y}" r="7" fill="${on?color:'none'}" stroke="${g}" stroke-width="1" ${on?'':'stroke-dasharray="2 2"'}/>`;
+    }
+    s += `<rect x="14" y="18" width="92" height="66" rx="6" fill="none" stroke="${g}" stroke-width="1.3"/>`;
+  } else if(kind==='labels'){
+    const n = p>0 ? Math.max(1, Math.round(8*p)) : 0;
+    for(let i=0;i<n;i++) s += `<rect x="${30+i*1.5}" y="${78-i*7}" width="56" height="9" rx="2" fill="${color}" stroke="${g}" stroke-width="0.8"/>`;
+    s += `<line x1="22" y1="90" x2="98" y2="90" stroke="${g}" stroke-width="1.3"/>`;
+  } else { // boxes
+    const n = Math.round(6*p);
+    for(let i=0;i<6;i++){
+      const x = 22+(i%3)*26, y = 62-Math.floor(i/3)*24, on = i<n;
+      s += `<rect x="${x}" y="${y}" width="24" height="22" rx="2" fill="${on?color:'none'}" stroke="${g}" stroke-width="1" ${on?'':'stroke-dasharray="2 2"'}/>` +
+        (on ? `<line x1="${x}" y1="${y+7}" x2="${x+24}" y2="${y+7}" stroke="#00000033" stroke-width="1"/>` : '');
+    }
+    s += `<line x1="14" y1="86" x2="106" y2="86" stroke="${g}" stroke-width="1.3"/>`;
+  }
+  return s + '</svg>';
+}
+function picUsage14(pid){
+  const out = [];
+  for(let i=13;i>=0;i--){
+    const d = daysAgoISO(i);
+    out.push({ d, v: stockLog.filter(r=>r.product_id===pid && r.operation==='deduct' && r.date===d).reduce((a,r)=>a+Number(r.quantity),0) });
+  }
+  return out;
+}
+function renderLevelPics(rows){
+  const box = document.getElementById('lvlPics'); if(!box) return;
+  if(!rows.length){ box.innerHTML = '<div class="card empty">Нет товаров</div>'; return; }
+  if(!rows.some(r=>r.p.id===lvlPicSel)) lvlPicSel = null;
+  const card = r => {
+    const n = stockNorm(r), pct = n.v>0 ? r.balance/n.v : (r.balance>0 ? 1 : 0), st = picStatus(r);
+    const c = TYPE_COLOR[r.p.type] || TYPE_COLOR.Other;
+    const days = r.daily>0 ? Math.floor(r.balance/r.daily) : null;
+    return `<div class="pic-card${r.p.id===lvlPicSel?' on':''}" role="button" tabindex="0" onclick="lvlPicSel=${r.p.id};renderLevels()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();lvlPicSel=${r.p.id};renderLevels()}">
+      ${picSvg(PIC_KIND[r.p.type]||'boxes', pct, c, 120, 's'+r.p.id)}
+      <div class="pic-name" title="${escHtml(r.p.name)}">${escHtml(r.p.name)}</div>
+      <div class="pic-val num">${fmt(r.balance).toLocaleString()} <span>${AU(r.p)}</span></div>
+      <span class="pic-pill" style="background:${st.bg};color:${st.c}">${st.t}${days!=null && r.balance>0?' · '+days+' дн.':''}</span>
+    </div>`;
+  };
+  let detail = '';
+  const r = rows.find(x=>x.p.id===lvlPicSel);
+  if(r){
+    const n = stockNorm(r), pct = n.v>0 ? r.balance/n.v : 0, st = picStatus(r), u = AU(r.p);
+    const c = TYPE_COLOR[r.p.type] || TYPE_COLOR.Other;
+    const rq = reservedQtyFor(r.p.id), free = r.balance - rq;
+    const use = picUsage14(r.p.id), mx = Math.max(1, ...use.map(x=>x.v));
+    const stat = (l, v, col) => `<div class="pic-stat"><div class="pic-stat-l">${l}</div><div class="pic-stat-v num" ${col?`style="color:${col}"`:''}>${v}</div></div>`;
+    detail = `<div class="card pic-detail">
+      <div style="flex:0 0 auto">${picSvg(PIC_KIND[r.p.type]||'boxes', pct, c, 220, 'd'+r.p.id)}</div>
+      <div style="flex:1;min-width:240px">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+          <div><div style="font-size:17px;font-weight:700">${escHtml(r.p.name)}</div><div style="margin-top:4px">${typeBadgeHtml(r.p.type)}</div></div>
+          <button class="btn-icon" title="Закрыть" onclick="lvlPicSel=null;renderLevels()">✕</button>
+        </div>
+        <div class="num" style="font-size:28px;font-weight:700;margin-top:8px">${fmt(r.balance).toLocaleString()} ${u}
+          <span style="font-size:13px;font-weight:400;color:var(--text-2)">${n.v>0?`из нормы ${fmt(n.v).toLocaleString()} ${u} · ${Math.round(pct*100)}%`:'норма не задана'}</span></div>
+        <div class="pic-stats">
+          ${stat('Расход в день', r.daily>0 ? fmt(r.daily).toLocaleString()+' '+u : '—')}
+          ${stat('Хватит на', r.daily>0 ? Math.floor(r.balance/r.daily)+' дн.' : '—', st.c)}
+          ${stat('📌 Резерв', rq>0 ? fmt(rq).toLocaleString()+' · свободно '+fmt(free).toLocaleString() : '—', free<0?'var(--red)':'')}
+          ${stat('🚚 Ожидается', r.pending.qty>0 ? '+'+fmt(r.pending.qty).toLocaleString()+' '+u : '—', r.pending.qty>0?'var(--brand)':'')}
+        </div>
+        <div style="font-size:11.5px;color:var(--text-2);margin:4px 0">Расход за 14 дней</div>
+        <div class="pic-bars">${use.map(x=>`<div title="${x.d}: ${fmt(x.v).toLocaleString()} ${u}" style="height:${Math.max(2, Math.round(x.v/mx*56))}px;opacity:${x.v>0?1:0.25}"></div>`).join('')}</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px">
+          ${canEdit() ? `<label style="font-size:12px;color:var(--text-2)">Норма запаса</label>
+            <input type="number" min="0" step="any" id="picNorm" value="${n.manual ? fmt(n.v) : ''}" placeholder="авто: ${STOCK_NORM_DAYS} дн. расхода" style="width:170px;padding:6px 8px;font-size:13px">
+            <span style="font-size:12px;color:var(--text-2)">${u}</span>
+            <button class="btn btn-ghost btn-sm" onclick="savePicNorm(${r.p.id})">Сохранить</button>` :
+            `<span style="font-size:12px;color:var(--text-2)">Норма: ${n.manual?'задана вручную':STOCK_NORM_DAYS+' дн. расхода'}</span>`}
+          <button class="btn btn-ghost btn-sm" style="margin-left:auto" onclick="openProductCard(${r.p.id})">Карточка товара →</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  box.innerHTML = detail + `<div class="pic-grid">${rows.map(card).join('')}</div>`;
+}
+async function savePicNorm(pid){
+  const v = document.getElementById('picNorm').value.trim();
+  const val = v==='' ? null : Number(v);
+  if(val!=null && !(val>=0)){ toast('Норма должна быть числом', true); return; }
+  const { error } = await sb.from('products').update({ stock_norm: val }).eq('id', pid);
+  if(error){ toast(/stock_norm/.test(error.message) ? 'Выполните migration_stock_norm.sql в Supabase' : error.message, true); return; }
+  const p = allProducts.find(x=>x.id===pid); if(p) p.stock_norm = val;
+  toast(val==null ? 'Норма: авто ('+STOCK_NORM_DAYS+' дн. расхода)' : 'Норма запаса сохранена ✓');
+  renderLevels();
+}
+
 function renderLevels(){
+  renderLevelsCore();
+  const pics = lvlView==='pics' && PIC_WS.has(curWS);
+  const tw = document.getElementById('levelsTable')?.closest('.card');
+  const vt = document.getElementById('lvlViewToggle');
+  if(vt){ vt.classList.toggle('hidden', !PIC_WS.has(curWS));
+    document.getElementById('lvlViewTable').classList.toggle('active', !pics);
+    document.getElementById('lvlViewPics').classList.toggle('active', pics); }
+  if(tw) tw.classList.toggle('hidden', pics);
+  document.getElementById('lvlPics').classList.toggle('hidden', !pics);
+  if(pics) renderLevelPics(lvlFilteredSortedRows());
+}
+
+function renderLevelsCore(){
   // type pills
   document.getElementById('levelsTypeFilter').innerHTML = lvlTypeFilters().map(t=>{
     const c = t.key && !t.key.startsWith('FT') ? TYPE_COLOR[t.key] : (t.key?TYPE_COLOR['Facial Tissue']:'#6b7280');

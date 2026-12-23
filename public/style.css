@@ -613,3 +613,20 @@ tr[data-pcard]:hover td{background:var(--brand-light)}
 /* значки разделов */
 .nav-icon{font-size:15px;line-height:1;width:20px;text-align:center;filter:saturate(.9)}
 .pt-ic{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;margin-right:10px;border-radius:11px;background:var(--brand-light);font-size:20px;vertical-align:middle;position:relative;top:-2px}
+
+/* Stock Levels — картинки */
+.pic-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.pic-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px 10px;text-align:center;cursor:pointer;transition:border-color .15s}
+.pic-card:hover,.pic-card:focus-visible{border-color:var(--brand);outline:none}
+.pic-card.on{border:2px solid var(--brand);padding:11px 9px}
+.pic-name{font-size:13px;font-weight:600;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pic-val{font-size:18px;font-weight:700;margin:2px 0 6px}
+.pic-val span{font-size:12px;font-weight:500;color:var(--text-2)}
+.pic-pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 9px;border-radius:99px}
+.pic-detail{display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.pic-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:12px 0}
+.pic-stat{background:var(--bg,#f6f6f4);border-radius:var(--radius-sm);padding:8px 10px}
+.pic-stat-l{font-size:11.5px;color:var(--text-2)}
+.pic-stat-v{font-size:15px;font-weight:700;margin-top:2px}
+.pic-bars{display:flex;gap:3px;align-items:flex-end;height:58px}
+.pic-bars div{flex:1;background:var(--brand);border-radius:2px 2px 0 0}
