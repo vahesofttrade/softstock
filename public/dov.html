@@ -50,6 +50,7 @@
   .tag { display:inline-block; background:#eef1f6; border-radius:4px; padding:1px 6px; font-size:12px; color:var(--mute); }
   .hidden { display:none !important; }
   #login { max-width:360px; margin:60px auto; }
+  .modal { position:fixed; inset:0; background:rgba(20,28,45,.45); z-index:50; display:flex; align-items:center; justify-content:center; padding:12px; }
   .preview { font:13px/1.5 "Times New Roman", serif; background:#fbfbf8; border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-top:12px; color:#333; text-align:justify; }
 </style>
 </head>
@@ -89,6 +90,7 @@
     <div class="row">
       <button class="btn sec" id="addCard">+ Ещё водитель</button>
       <button class="btn ok" id="dlAll">Скачать все</button>
+      <button class="btn sec" id="mailAll" title="Одно письмо каждому поставщику со всеми его доверенностями">✉ Отправить все на почту</button>
     </div>
   </section>
 
@@ -109,13 +111,33 @@
       <h2>Поставщики для доверенностей</h2>
       <p style="margin:0 0 10px;color:var(--mute);font-size:13px">Название пишите так, как оно должно стоять в тексте доверенности, например: ООО “Архбум Тиссью Групп”.</p>
       <div style="overflow-x:auto"><table>
-        <thead><tr><th>Название в доверенности</th><th>№ контракта</th><th>Дата контракта</th><th>Материальные ценности</th><th>Поставщик в SoftStock<br><small>(для Deliveries)</small></th><th>Активен</th><th></th></tr></thead>
+        <thead><tr><th>Название в доверенности</th><th>№ контракта</th><th>Дата контракта</th><th>Материальные ценности</th><th>Почта поставщика</th><th>Поставщик в SoftStock<br><small>(для Deliveries)</small></th><th>Активен</th><th></th></tr></thead>
         <tbody id="supBody"></tbody>
       </table></div>
       <div class="row" style="margin-top:10px"><button class="btn sec" id="supAdd">+ Добавить поставщика</button></div>
     </div>
   </section>
 </main>
+
+<!-- окно отправки на почту -->
+<div id="mailModal" class="modal hidden">
+  <div class="card" style="width:640px;max-width:100%;max-height:92vh;overflow:auto;margin:0">
+    <h2>✉ Отправить на почту <span class="tag" id="mlSup"></span></h2>
+    <div class="grid" style="grid-template-columns:1fr">
+      <label class="f">Кому (несколько адресов — через запятую)<input id="mlTo" placeholder="sales@firma.am, logist@firma.am"></label>
+      <label class="f">Копия<input id="mlCc" placeholder="необязательно"></label>
+      <label class="f" id="mlSaveRow" style="flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:13px"><input type="checkbox" id="mlSave" style="width:auto"> Запомнить эти адреса для этого поставщика</label>
+      <label class="f">Тема<input id="mlSubj"></label>
+      <label class="f">Текст письма<textarea id="mlText" rows="9"></textarea></label>
+      <div>Вложения: <span id="mlFiles"></span></div>
+    </div>
+    <div id="mlMsg"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px">
+      <button class="btn sec" id="mlCancel">Отмена</button>
+      <button class="btn ok" id="mlSend">Отправить</button>
+    </div>
+  </div>
+</div>
 
 <template id="tplCard">
   <div class="card drv">
@@ -140,7 +162,7 @@
       <label class="f wide">Перевозчик (пусто — строка не печатается)<input data-k="carrier"></label>
     </div>
     <div class="preview"></div>
-    <div class="row" style="margin-top:12px"><button class="btn ok dl">Скачать Word</button></div>
+    <div class="row" style="margin-top:12px"><button class="btn ok dl">Скачать Word</button><button class="btn sec ml">✉ Отправить на почту</button></div>
     <div class="out"></div>
   </div>
 </template>
