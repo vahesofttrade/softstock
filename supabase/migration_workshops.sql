@@ -41,7 +41,7 @@ insert into material_types (type, workshop, label, unit, color, sort) values
   ('Valve',         'wetwipes', 'Клапаны Open',      'шт', '#22c55e', 4),
   ('Clear Valve',   'wetwipes', 'Прозрачный клапан', 'шт', '#84cc16', 5),
   ('Label',         'wetwipes', 'Этикетки',          'шт', '#a855f7', 6),
-  ('Plank',         'wetwipes', 'Планки',            'шт', '#eab308', 7),
+  ('Plank',         'wetwipes', 'Плёнка',            'шт', '#eab308', 7),
   ('Carton',        'wetwipes', 'Картон',            'шт', '#b45309', 8),
   ('Fragrance',     'wetwipes', 'Отдушка',           'кг', '#ec4899', 9)
 on conflict (type) do nothing;
@@ -81,7 +81,7 @@ from (values
   ('Клапан Open',        'Valve'),
   ('Прозрачный клапан',  'Clear Valve'),
   ('Этикетка',           'Label'),
-  ('Планка',             'Plank'),
+  ('Плёнка',             'Plank'),
   ('Картон',             'Carton'),
   ('Отдушка',            'Fragrance')
 ) as v(name, type)

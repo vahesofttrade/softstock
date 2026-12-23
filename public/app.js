@@ -22,6 +22,11 @@ let MTYPES = {
   'Dispenser':{workshop:'paper',unit:'кг',sort:5}, 'Other':{workshop:'paper',unit:'кг',sort:9},
   'Spunlace':{workshop:'wetwipes',unit:'кг',sort:1},
 };
+// значки типов (запасные; из базы берётся material_types.icon)
+const TYPE_ICON = { 'Napkins':'🍽️','Facial Tissue':'🤧','Toilet Paper':'🧻','Towels':'🧼','Dispenser':'🔄','Other':'📎',
+  'Spunlace':'🧵','Lotion':'🧴','Cap':'🔘','Valve':'🔓','Clear Valve':'🫧','Label':'🏷️','Plank':'🎞️','Carton':'📦','Fragrance':'🌸' };
+const TYPE_LABEL_FALLBACK = { 'Lotion':'Лосьон','Cap':'Крышки','Valve':'Клапаны Open','Clear Valve':'Прозрачный клапан',
+  'Label':'Этикетки','Plank':'Плёнка','Carton':'Картон','Fragrance':'Отдушка' };
 const PAPER_LIKE = new Set(['Napkins','Facial Tissue','Toilet Paper','Towels','Dispenser','Spunlace','Other']);
 let curWS = (()=>{ try{ return localStorage.getItem('ss_ws') || 'paper'; }catch(e){ return 'paper'; } })();
 let allProducts = [], allStockLog = [], allDeliveries = [], allReservations = [];
@@ -35,7 +40,8 @@ async function loadWorkshops(){
   if(!t.error && t.data?.length){
     MTYPES = {};
     t.data.forEach(r=>{ MTYPES[r.type] = { workshop:r.workshop, unit:r.unit||'кг', label:r.label, sort:r.sort };
-      if(r.color) TYPE_COLOR[r.type] = r.color; });
+      if(r.color) TYPE_COLOR[r.type] = r.color;
+      if(r.icon) TYPE_ICON[r.type] = r.icon; });
   }
   if(!WORKSHOPS.some(x=>x.code===curWS)) curWS = WORKSHOPS[0].code;
   computeWsTypes();
@@ -48,7 +54,8 @@ function AU(x){
   return units.size===1 ? [...units][0] : 'ед.';
 }
 // название типа для экрана (Лосьон, Крышки...), для бумаги — как раньше
-const typeLabel = t => (MTYPES[t]||{}).label || t;
+const typeName = t => (MTYPES[t]||{}).label || TYPE_LABEL_FALLBACK[t] || t;   // без значка (для выгрузок)
+const typeLabel = t => (TYPE_ICON[t] ? TYPE_ICON[t]+' ' : '') + typeName(t);
 // бумажная спецификация (ширина·слои·плотность) — только для рулонного сырья
 const isRoll = p => PAPER_LIKE.has(p.type) || p.width_cm!=null || p.gsm!=null;
 function pSpec(p){ return isRoll(p) ? `${p.width_cm||'—'}·${p.ply??'—'}пл·${p.gsm||'—'}` : ''; }
@@ -640,7 +647,7 @@ function renderChartByType(){
   const ctx = ceCanvas(260);
   chartByTypeInst = new Chart(ctx, {
     type: 'bar',
-    data: { labels, datasets: [{ data: entries.map(e=>fmt(e[1])), backgroundColor: entries.map(e=>TYPE_COLOR[e[0]]||TYPE_COLOR.Other), borderRadius:4 }] },
+    data: { labels: labels.map(typeLabel), datasets: [{ data: entries.map(e=>fmt(e[1])), backgroundColor: entries.map(e=>TYPE_COLOR[e[0]]||TYPE_COLOR.Other), borderRadius:4 }] },
     options: {
       onClick:(evt, els)=>{ if(els.length){ ceShowProducts(labels[els[0].index]); } },
       onHover:(evt, els)=>{ evt.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
@@ -1305,7 +1312,7 @@ function exportLevelsCsv(){
   const lines = [header.join(';')];
   rows.forEach(r=>{
     const rq = reservedQtyFor(r.p.id);
-    lines.push([r.p.name, typeLabel(r.p.type), r.p.width_cm||'', r.p.ply??'', r.p.gsm||'', AU(r.p), fmt(r.balance), fmt(rq), fmt(r.balance-rq), fmt(r.pending.qty), fmt(r.u30), fmt(r.daily), isFinite(r.days)?fmt(r.days):'∞'].join(';'));
+    lines.push([r.p.name, typeName(r.p.type), r.p.width_cm||'', r.p.ply??'', r.p.gsm||'', AU(r.p), fmt(r.balance), fmt(rq), fmt(r.balance-rq), fmt(r.pending.qty), fmt(r.u30), fmt(r.daily), isFinite(r.days)?fmt(r.days):'∞'].join(';'));
   });
   const blob = new Blob(['\ufeff'+lines.join('\n')], {type:'text/csv;charset=utf-8'});
   const url = URL.createObjectURL(blob);
@@ -1434,7 +1441,7 @@ function renderLevels(){
       <td>${dot}<span class="pname">${p.name}</span>${badge}</td>
       <td><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${typeLabel(p.type)}</span></td>
       <td>${p.width_cm??'—'}</td><td>${p.ply??'—'}</td><td>${p.gsm??'—'}</td>
-      <td class="num" style="font-weight:600">${fmt(balance).toLocaleString()}</td>
+      <td class="num" style="font-weight:600">${fmt(balance).toLocaleString()}${AU()==='ед.'?` <span style="font-weight:400;color:var(--text-3)">${AU(p)}</span>`:''}</td>
       ${(()=>{ const rq = reservedQtyFor(p.id); if(!(rq>0)) return '<td class="num" data-sort="0" style="color:var(--text-3)">—</td>';
         const free = balance - rq;
         return `<td class="num" data-sort="${rq}" title="${escHtml(resTip(p.id))}" onclick="event.stopPropagation();showPane('reservations')" style="cursor:pointer">
