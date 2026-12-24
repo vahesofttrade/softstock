@@ -257,8 +257,29 @@ function applyPaneIcons(){
     if(t && !t.querySelector('.pt-ic')) t.insertAdjacentHTML('afterbegin', `<span class="pt-ic">${ic}</span>`);
   });
 }
+// ── Фон: белый / чёрный ──
+const isDark = () => document.documentElement.getAttribute('data-theme')==='dark';
+function applyChartTheme(){
+  if(typeof Chart==='undefined') return;
+  Chart.defaults.color = isDark() ? '#A8B4AE' : '#5B6660';
+  Chart.defaults.borderColor = isDark() ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.08)';
+}
+function updateThemeButtons(){
+  const d = isDark();
+  const b = document.getElementById('themeBtn'); if(b) b.textContent = d ? '☀️ Белый фон' : '🌙 Тёмный фон';
+  const m = document.getElementById('themeBtnM'); if(m){ m.textContent = d ? '☀️' : '🌙'; m.title = d ? 'Белый фон' : 'Тёмный фон'; }
+}
+function toggleTheme(){
+  const d = !isDark();
+  if(d) document.documentElement.setAttribute('data-theme','dark'); else document.documentElement.removeAttribute('data-theme');
+  try{ localStorage.setItem('ss_theme', d ? 'dark' : 'light'); }catch(e){}
+  updateThemeButtons();
+  applyChartTheme();
+  renderAllPanes();   // графики перерисовываются в новых цветах
+}
 function renderAllPanes(){
   try{ applyPaneIcons(); }catch(e){}
+  try{ updateThemeButtons(); applyChartTheme(); }catch(e){}
   const steps = [fillTypeLists, fillProductSelects, fillSupplierSelect, renderDashboard, renderLevels, renderHistory, renderForecast,
     renderOrders, renderDeliveries, renderProducts, renderSuppliers, filterResProductDropdown, renderReservations];
   for(const f of steps){ try{ f(); }catch(e){ console.error(f.name, e); } }
@@ -1377,12 +1398,12 @@ function stockNorm(r){
   return { v: r.daily>0 ? r.daily*STOCK_NORM_DAYS : 0, manual:false };
 }
 function picStatus(r){
-  if(r.balance<=0) return { t:'Нет', c:'var(--red)', bg:'#FCEBEB' };
+  if(r.balance<=0) return { t:'Нет', c:'var(--red)', bg:'var(--tint-red)' };
   if(!(r.daily>0)) return { t:'Нет расхода', c:'var(--text-2)', bg:'var(--surface-2,#f1f1ef)' };
   const d = r.balance/r.daily;
-  if(d<14) return { t:'Мало', c:'var(--red)', bg:'#FCEBEB' };
-  if(d<30) return { t:'Заказать', c:'var(--amber)', bg:'#FAEEDA' };
-  return { t:'Норма', c:'var(--green)', bg:'#EAF3DE' };
+  if(d<14) return { t:'Мало', c:'var(--red)', bg:'var(--tint-red)' };
+  if(d<30) return { t:'Заказать', c:'var(--amber)', bg:'var(--tint-amber)' };
+  return { t:'Норма', c:'var(--green)', bg:'var(--tint-green)' };
 }
 // рисунок сырья; pct 0..1 — заполнение
 function picSvg(kind, pct, color, w, uid){
@@ -1678,7 +1699,7 @@ function onForecastMethodChange(){
   document.getElementById('forecastMethodDesc').innerHTML = isManual
     ? 'Используется <b>ручная норма</b> (кг/мес ÷ 30), при отсутствии — взвешенное среднее.'
     : 'Используется <b>взвешенное среднее</b>: 70% — расход за последние 30 дней ÷ 30, 30% — расход с 1 января ÷ дни с 1 января (календарные дни, без крупных разовых отгрузок).';
-  document.getElementById('forecastMethodBanner').style.background = isManual ? 'var(--brand-light)' : '#EFF6FF';
+  document.getElementById('forecastMethodBanner').style.background = isManual ? 'var(--brand-light)' : 'var(--tint-blue)';
   document.getElementById('forecastMethodBanner').style.borderColor = isManual ? 'var(--brand)' : '#93c5fd';
   document.getElementById('forecastMethodBanner').style.color = isManual ? 'var(--brand-dark)' : '#1d4ed8';
   renderForecast();
@@ -1797,9 +1818,9 @@ function renderForecast(){
 
   const US = {
     out:{bg:'#FDE2E2',border:'#ef4444',dot:'#991b1b',label:'НЕТ НА СКЛАДЕ'},
-    critical:{bg:'#FBEAEA',border:'#fca5a5',dot:'var(--red)',label:'КРИТИЧНО'},
-    soon:{bg:'#FBF1E1',border:'#fcd34d',dot:'var(--amber)',label:'СКОРО'},
-    upcoming:{bg:'#E7EFFC',border:'#93c5fd',dot:'#3b82f6',label:'ПРЕДСТОИТ'},
+    critical:{bg:'var(--tint-red)',border:'#fca5a5',dot:'var(--red)',label:'КРИТИЧНО'},
+    soon:{bg:'var(--tint-amber)',border:'#fcd34d',dot:'var(--amber)',label:'СКОРО'},
+    upcoming:{bg:'var(--tint-blue)',border:'#93c5fd',dot:'#3b82f6',label:'ПРЕДСТОИТ'},
     ok:{bg:'#E5F6EE',border:'#6ee7b7',dot:'var(--green)',label:'НОРМА'},
     nodata:{bg:'var(--surface-2)',border:'var(--border)',dot:'var(--text-3)',label:'НЕТ ДАННЫХ'}
   };
@@ -1825,7 +1846,7 @@ function renderForecast(){
       if(totalPend>0 && r.rate>0 && r.daysLeft!=null) daysWithDelivery = Math.floor((r.balance+totalPend)/r.rate);
       const hasPending = pend.length>0;
       const dot = p.priority==='high'?'🔴 ':p.priority==='medium'?'🟠 ':p.priority==='low'?'⚪ ':'';
-      const deliverySection = hasPending ? `<div style="background:#EFF6FF;border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:8px 10px;margin-top:2px">
+      const deliverySection = hasPending ? `<div style="background:var(--tint-blue);border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:8px 10px;margin-top:2px">
           <div style="font-size:10px;font-weight:700;color:#1d4ed8;margin-bottom:4px">🚚 Ожидаемые поставки</div>
           <div style="display:flex;flex-direction:column;gap:3px">
             ${pend.sort((a,b)=>(a.expected_date||'9999')<(b.expected_date||'9999')?-1:1).map(d=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px" title="${escHtml('🚚 '+pendTruckName(d)+' · '+pendSupName(d)+': '+fmt(d.quantity).toLocaleString()+' кг — '+pendEtaTxt(d.expected_date))}">
@@ -1854,13 +1875,13 @@ function renderForecast(){
           </div>
           <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;margin-left:6px">
             ${hasPending?'<span style="font-size:12px">🚚</span>':''}
-            <span style="font-size:10px;font-weight:700;color:${s.dot};background:#fff;padding:2px 8px;border-radius:99px;border:1px solid ${s.border}">${s.label}</span>
+            <span style="font-size:10px;font-weight:700;color:${s.dot};background:var(--surface);padding:2px 8px;border-radius:99px;border:1px solid ${s.border}">${s.label}</span>
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${typeBadgeHtml(p.type)}
-          <span style="font-size:11px;color:var(--text-2);padding:2px 8px;background:#fff;border-radius:99px;border:1px solid var(--border)">${isRoll(p)?`${p.width_cm||'—'}см · ${p.ply??'—'}сл · ${p.gsm||'—'}gsm`:`${typeLabel(p.type)} · ${AU(p)}`}</span>
-          ${isManualFallback?`<span style="font-size:10px;color:var(--amber);padding:2px 8px;background:#FBF1E1;border-radius:99px;border:1px solid #fcd34d">⚠️ взвеш. (нет ручной)</span>`:''}
+          <span style="font-size:11px;color:var(--text-2);padding:2px 8px;background:var(--surface);border-radius:99px;border:1px solid var(--border)">${isRoll(p)?`${p.width_cm||'—'}см · ${p.ply??'—'}сл · ${p.gsm||'—'}gsm`:`${typeLabel(p.type)} · ${AU(p)}`}</span>
+          ${isManualFallback?`<span style="font-size:10px;color:var(--amber);padding:2px 8px;background:var(--tint-amber);border-radius:99px;border:1px solid #fcd34d">⚠️ взвеш. (нет ручной)</span>`:''}
           ${r.rateLabel==='manual'?`<span style="font-size:10px;color:var(--brand-dark);padding:2px 8px;background:var(--brand-light);border-radius:99px;border:1px solid var(--brand)">✏️ ручная</span>`:''}
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
@@ -2637,7 +2658,7 @@ function renderDeliveries(){
           <div style="font-size:11px;color:var(--text-2)">📅 ${dateLbl} · ${g.items.length} item${g.items.length>1?'s':''}${totalsTxt?' · '+totalsTxt:''}</div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0">
-          ${pending>0?`<span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:99px;background:#FFFBEB;color:#92400e">${pending} pending</span>`:''}
+          ${pending>0?`<span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--tint-amber);color:#92400e">${pending} pending</span>`:''}
           ${arrived>0?`<span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--brand-light);color:var(--brand-dark)">${arrived} arrived</span>`:''}
           ${canEdit() && pending>0 ? `<button class="btn btn-ghost btn-sm" style="padding:3px 9px;font-size:11.5px" title="Отметить все позиции машины полученными" onclick="event.stopPropagation();receiveDeliveryGroup('${key}')">✓ Получить всю машину</button>` : ''}
           ${canEdit() ? `<button class="btn btn-ghost btn-sm" style="padding:3px 9px;font-size:11.5px" title="Изменить машину: поставщик, номер, дата, позиции" onclick="event.stopPropagation();openTruckEdit('${key}')">✏️ Изменить</button>` : ''}
@@ -3271,7 +3292,7 @@ function renderProducts(){
     const manualDaily = (p.manual_monthly_rate && p.manual_monthly_rate>0) ? p.manual_monthly_rate/30 : null;
     const balColor = p.balance==0 ? 'var(--red)' : p.balance<1000 ? 'var(--amber)' : 'var(--green)';
     const tc = TYPE_COLOR[p.type]||TYPE_COLOR.Other;
-    const prioStyle = { high:['#FBEAEA','var(--red)','●'], medium:['#FDF1E1','var(--amber)','●'], low:['#EFEBFB','#7C6FBE','○'], '':['var(--surface-2)','var(--text-3)','—'] }[p.priority||''];
+    const prioStyle = { high:['var(--tint-red)','var(--red)','●'], medium:['#FDF1E1','var(--amber)','●'], low:['#EFEBFB','#7C6FBE','○'], '':['var(--surface-2)','var(--text-3)','—'] }[p.priority||''];
     return `<tr data-pid="${p.id}">
       <td>
         <input type="text" class="pr-name-input" data-pid="${p.id}" value="${(p.name||'').replace(/"/g,'&quot;')}">
@@ -3739,7 +3760,7 @@ function openProductCard(pid){
     (reserved>0 ? stat('В резерве', fmt(reserved).toLocaleString()+' '+AU(p), 'var(--amber)') : '') +
     (pendQty>0 ? stat('Ожидается', '+'+fmt(pendQty).toLocaleString()+' '+AU(p), 'var(--brand)') : '');
 
-  document.getElementById('pcPending').innerHTML = pend.length ? `<div style="background:#EFF6FF;border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;color:#1d4ed8">
+  document.getElementById('pcPending').innerHTML = pend.length ? `<div style="background:var(--tint-blue);border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;color:#1d4ed8">
       🚚 ${[...pend].sort((a,b)=>(a.expected_date||'9999')<(b.expected_date||'9999')?-1:1).map(d=>`<b>+${fmt(d.quantity).toLocaleString()} ${AU(d.products)}</b> · ${escHtml(pendTruckName(d))} · ${escHtml(pendSupName(d))} · ${pendEtaTxt(d.expected_date)}`).join('<br>🚚 ')}
     </div>` : '';
 
@@ -5652,7 +5673,7 @@ function dynStatus(pid){
   return { code, ...r, dl, dc };
 }
 const DYN_ST = {
-  up_conf:   ['▲ Рост подтверждён',   '#1d4ed8', '#E7EFFC'],
+  up_conf:   ['▲ Рост подтверждён',   '#1d4ed8', 'var(--tint-blue)'],
   down_conf: ['▼ Падение подтверждено','#9A5F12', '#FBF1E3'],
   up_one:    ['▲ Рост, 1 месяц',      '#1d4ed8', '#fff'],
   down_one:  ['▼ Падение, 1 месяц',   '#9A5F12', '#fff'],

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
+<script>try{if(localStorage.getItem('ss_theme')==='dark')document.documentElement.setAttribute('data-theme','dark')}catch(e){}</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SoftStock</title>
@@ -45,6 +46,7 @@
     <button class="hamburger-btn" onclick="toggleSidebar()" aria-label="Меню">☰</button>
     <div class="mobile-brand">Soft<span>Stock</span></div>
     <div class="ws-mobile" id="wsCurrent"></div>
+    <button class="theme-btn-m" id="themeBtnM" onclick="toggleTheme()" aria-label="Сменить фон">🌙</button>
   </div>
   <div id="sidebarOverlay" onclick="toggleSidebar(false)"></div>
   <div class="sidebar" id="appSidebar">
@@ -79,6 +81,7 @@
 
     <div class="sidebar-footer">
       <div class="who">Вы: <b id="whoName">—</b><br><span id="whoRole" style="opacity:.8"></span></div>
+      <button class="theme-btn" id="themeBtn" onclick="toggleTheme()">🌙 Тёмный фон</button>
       <button class="signout" onclick="signOut()">Выйти →</button>
     </div>
   </div>
@@ -287,7 +290,7 @@
         </div>
       </div>
 
-      <div id="forecastMethodBanner" style="margin-bottom:14px;padding:10px 16px;background:#EFF6FF;border:1px solid #93c5fd;border-radius:var(--radius-sm);font-size:12px;color:#1d4ed8;display:flex;align-items:center;gap:8px"><span>📊</span><span id="forecastMethodDesc">Используется <b>взвешенное среднее</b>: 70% — расход за последние 30 дней ÷ 30, 30% — расход с 1 января ÷ дни с 1 января (календарные дни, без крупных разовых отгрузок).</span></div>
+      <div id="forecastMethodBanner" style="margin-bottom:14px;padding:10px 16px;background:var(--tint-blue);border:1px solid #93c5fd;border-radius:var(--radius-sm);font-size:12px;color:#1d4ed8;display:flex;align-items:center;gap:8px"><span>📊</span><span id="forecastMethodDesc">Используется <b>взвешенное среднее</b>: 70% — расход за последние 30 дней ÷ 30, 30% — расход с 1 января ÷ дни с 1 января (календарные дни, без крупных разовых отгрузок).</span></div>
 
       <div class="avg-grid" id="forecastSummary"></div>
 
@@ -373,8 +376,8 @@
           </div>
           <div style="width:1px;height:24px;background:var(--border)"></div>
           <button class="btn btn-sm" id="orderNeedsOnlyBtn" onclick="showOnlyNeedsOrder()" style="background:var(--brand-light);color:var(--brand-dark);border:1px solid var(--brand)">⚠️ Needs order only</button>
-          <button class="btn btn-sm" style="background:#FBEAEA;color:var(--red);border:1px solid #fca5a5" onclick="fillUrgentOnly()" title="High ≤60d, Medium ≤30d, others ≤14d">🚨 Fill urgent only</button>
-          <button class="btn btn-sm" style="background:#EFF6FF;color:#1d4ed8;border:1px solid #93c5fd" onclick="fillAllSuggested()">⚡ Fill all suggested</button>
+          <button class="btn btn-sm" style="background:var(--tint-red);color:var(--red);border:1px solid #fca5a5" onclick="fillUrgentOnly()" title="High ≤60d, Medium ≤30d, others ≤14d">🚨 Fill urgent only</button>
+          <button class="btn btn-sm" style="background:var(--tint-blue);color:#1d4ed8;border:1px solid #93c5fd" onclick="fillAllSuggested()">⚡ Fill all suggested</button>
           <button class="btn btn-ghost btn-sm" onclick="saveOrderDraft()">💾 Save draft</button>
           <button class="btn btn-ghost btn-sm" onclick="loadOrderDraft()">📂 Load draft</button>
         </div>
@@ -429,7 +432,7 @@
           <div class="form-row full"><label>Expected date</label><input type="date" id="dv-date"></div>
           <div class="form-row full hidden" id="dvPoaBox"></div>
         </div>
-        <div id="dvHint" style="margin-top:6px;padding:9px 14px;background:#FFFBEB;border:1px solid #fcd34d;border-radius:var(--radius-sm);font-size:12px;color:#92400e">💡 Select product — Width, Ply, GSM auto-fill</div>
+        <div id="dvHint" style="margin-top:6px;padding:9px 14px;background:var(--tint-amber);border:1px solid #fcd34d;border-radius:var(--radius-sm);font-size:12px;color:#92400e">💡 Select product — Width, Ply, GSM auto-fill</div>
         <div class="btn-row">
           <button class="btn btn-brand" id="dvSubmitBtn" onclick="submitDelivery()">＋ Add delivery</button>
           <button class="btn btn-ghost" onclick="clearDeliveryForm()">Clear</button>
@@ -517,7 +520,7 @@
           <div class="form-row full"><label>Destination</label><input id="res-dest" list="res-dest-list" placeholder="e.g. Wet Wipes Production"><datalist id="res-dest-list"><option value="Wet Wipes Production"><option value="Facial Tissue Production"><option value="Napkins Production"><option value="Toilet Paper Production"><option value="Other"></datalist></div>
           <div class="form-row full"><label>Note</label><input id="res-note" placeholder="optional"></div>
         </div>
-        <div style="margin-top:6px;padding:9px 14px;background:#FFFBEB;border:1px solid #fcd34d;border-radius:var(--radius-sm);font-size:12px;color:#92400e">📌 Reserved quantity stays in stock balance until a specialist verifies it and presses «Verified — deduct».</div>
+        <div style="margin-top:6px;padding:9px 14px;background:var(--tint-amber);border:1px solid #fcd34d;border-radius:var(--radius-sm);font-size:12px;color:#92400e">📌 Reserved quantity stays in stock balance until a specialist verifies it and presses «Verified — deduct».</div>
         <div class="btn-row">
           <button class="btn" id="resSubmitBtn" style="background:var(--amber);color:#fff" onclick="submitReservation()">📌 Reserve</button>
           <button class="btn btn-ghost" onclick="clearResForm()">Clear</button>

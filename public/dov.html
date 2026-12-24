@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
+<script>try{if(localStorage.getItem('ss_theme')==='dark')document.documentElement.setAttribute('data-theme','dark')}catch(e){}</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Доверенности — SoftStock</title>
@@ -51,6 +52,17 @@
   .hidden { display:none !important; }
   #login { max-width:360px; margin:60px auto; }
   .modal { position:fixed; inset:0; background:rgba(20,28,45,.45); z-index:50; display:flex; align-items:center; justify-content:center; padding:12px; }
+  html[data-theme="dark"]{ --bg:#0E1311; --card:#161C19; --ink:#E4EAE7; --mute:#A8B4AE; --line:#2B3530; --acc:#5b9cf0; color-scheme:dark; }
+  html[data-theme="dark"] input, html[data-theme="dark"] select, html[data-theme="dark"] textarea{ background:#1E2622; color:var(--ink); }
+  html[data-theme="dark"] .drop{ background:#1E2622; }
+  html[data-theme="dark"] .btn.sec{ background:#1e2a3a; color:#9cc2f5; }
+  html[data-theme="dark"] .msg.info{ background:#14243A; color:#9cc2f5; }
+  html[data-theme="dark"] .msg.warn{ background:#382C12; color:#E9AA4E; }
+  html[data-theme="dark"] .msg.err{ background:#3A1919; color:#F07070; }
+  html[data-theme="dark"] .msg.ok{ background:#12302A; color:#40C38D; }
+  html[data-theme="dark"] .tag{ background:#1E2622; color:var(--mute); }
+  html[data-theme="dark"] .preview{ background:#1E2622; color:var(--ink); }
+  html[data-theme="dark"] .thumbs img, html[data-theme="dark"] .thumbs .pdf{ background:#1E2622; }
   .preview { font:13px/1.5 "Times New Roman", serif; background:#fbfbf8; border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-top:12px; color:#333; text-align:justify; }
 </style>
 </head>
