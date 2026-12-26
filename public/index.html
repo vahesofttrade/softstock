@@ -219,6 +219,7 @@
       <div style="margin-bottom:8px" class="card-title">📦 Запас по типам — сегодня</div>
       <div id="lvlTypeCards" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:14px"></div>
 
+      <div id="lvlDeficitBanner" class="hidden" style="margin-bottom:12px;padding:10px 16px;background:var(--tint-red);border:1px solid var(--red);border-radius:var(--radius);font-size:13px;color:var(--text)"></div>
       <div id="lvlPendingBanner" class="hidden" style="margin-bottom:12px;padding:10px 16px;background:var(--brand-light);border:1px solid var(--brand);border-radius:var(--radius-sm);font-size:13px;color:var(--brand-dark)"></div>
 
       <div style="margin-bottom:10px"><input id="lvlSearch" placeholder="🔍 Поиск..." oninput="renderLevels()" style="padding:8px 12px;font-size:13px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);outline:none;width:240px"></div>
@@ -239,6 +240,7 @@
             <th>30д</th>
             <th title="Расход в день">Расх./д</th>
             <th>Дней</th>
+            <th style="color:var(--red)" title="Сколько не хватает до цели запаса (как в Orders) с учётом того, что в пути, в заказах и у поставщика. Наведите на число — видно расчёт">⚠️ Дефицит</th>
             <th class="nosort">Уровень</th>
           </tr></thead>
           <tbody></tbody>

@@ -1344,6 +1344,21 @@ function exportLevelsCsv(){
   a.click(); URL.revokeObjectURL(url);
 }
 
+// дефицит товара в Stock Levels: цель запаса из Orders (месячная потребность × месяцев для типа)
+// минус остаток, поставки в пути, остаток по заказам поставщикам и склад поставщика
+let lvlDeficitOnly = false;
+let _lvlOrdRows = null, _lvlOrdAt = 0;
+function lvlDeficit(r){
+  if(!_lvlOrdRows || Date.now()-_lvlOrdAt > 1500){ _lvlOrdRows = {}; buildOrderRows().forEach(x=>{ _lvlOrdRows[x.p.id] = x; }); _lvlOrdAt = Date.now(); }
+  const o = _lvlOrdRows[r.p.id];
+  if(!o || !(o.targetQty>0)) return { qty:0, target:0, tip:'Нет расхода — цель запаса не считается' };
+  const sup = supStockFor(r.p.id).total, u = AU(r.p);
+  const have = r.balance + o.pending + o.onOrder + sup;
+  const qty = Math.max(0, Math.round(o.targetQty - have));
+  const f = v => fmt(v).toLocaleString();
+  return { qty, target:o.targetQty,
+    tip: `Цель запаса: ${f(o.targetQty)} ${u} (${o.targetMonths} мес. × ${f(o.monthly)} ${u}/мес)\n− остаток ${f(r.balance)}\n− в пути ${f(o.pending)}\n− в заказах ${f(o.onOrder)}\n− у поставщика ${f(sup)}\n= ${qty>0 ? 'не хватает '+f(qty)+' '+u : 'хватает'}` };
+}
 function lvlFilteredSortedRows(){
   const asOfBalances = lvlAsOfDate ? computeBalancesAsOf(lvlAsOfDate) : null;
   const avgByProd = avgDailyByProduct();
@@ -1607,15 +1622,29 @@ function renderLevelsCore(){
   // ---- pending deliveries banner ----
   const pendingCount = deliveries.filter(d=>d.status==='pending').length;
   const banner = document.getElementById('lvlPendingBanner');
-  if(pendingCount>0){ banner.classList.remove('hidden'); banner.textContent = '🚚 '+pendingCount+' ожидаемых поставок — см. колонку «Ожидается».'; }
+  if(pendingCount>0){ banner.classList.remove('hidden'); banner.textContent = '🚚 '+pendingCount+' ожидаемых поставок — см. колонку «В пути».'; }
   else banner.classList.add('hidden');
 
+  // ---- дефицит: цель запаса (как в Orders) − (остаток + в пути + заказано + у поставщика) ----
+  const allRows = lvlFilteredSortedRows();
+  allRows.forEach(r=>{ r.def = lvlDeficit(r); });
+  const defRows = allRows.filter(r=>r.def.qty>0);
+  const db = document.getElementById('lvlDeficitBanner');
+  if(db){
+    if(defRows.length){
+      db.classList.remove('hidden');
+      const tot = AU()==='ед.' ? fmtMixed(defRows.map(r=>({p:r.p, v:r.def.qty}))) : fmt(defRows.reduce((a,r)=>a+r.def.qty,0)).toLocaleString()+' '+AU();
+      db.innerHTML = `⚠️ <b>Дефицит: ${defRows.length} поз., всего ${tot}</b> — не хватает до цели запаса с учётом того, что в пути, в заказах и у поставщика.
+        <button class="btn btn-ghost btn-sm" style="margin-left:8px" onclick="lvlDeficitOnly=!lvlDeficitOnly;renderLevels()">${lvlDeficitOnly?'Показать все':'Показать только дефицит'}</button>`;
+    } else { db.classList.add('hidden'); if(lvlDeficitOnly) lvlDeficitOnly = false; }
+  }
+
   // ---- table ----
-  const rows = lvlFilteredSortedRows();
+  const rows = lvlDeficitOnly ? defRows : allRows;
   const tbody = document.querySelector('#levelsTable tbody');
-  if(!rows.length){ tbody.innerHTML = '<tr><td colspan="14" class="empty">Нет товаров</td></tr>'; return; }
+  if(!rows.length){ tbody.innerHTML = '<tr><td colspan="15" class="empty">Нет товаров</td></tr>'; return; }
   const oomLv = onOrderMap();
-  tbody.innerHTML = rows.map(({p,balance,daily,usedManual,u30,days,pending})=>{
+  tbody.innerHTML = rows.map(({p,balance,daily,usedManual,u30,days,pending,def})=>{
     const badge = balance===0 ? '<span class="badge badge-critical" style="margin-left:6px">ZERO</span>'
                 : balance<1000 ? '<span class="badge badge-soon" style="margin-left:6px">LOW</span>' : '';
     const dot = p.priority==='high' ? '🔴 ' : p.priority==='medium' ? '🟠 ' : p.priority==='low' ? '⚪ ' : '';
@@ -1645,6 +1674,7 @@ function renderLevelsCore(){
       <td class="num" style="color:var(--text-2)">${u30>0?fmt(u30).toLocaleString():'—'}</td>
       <td class="num">${dailyCell}</td>
       <td class="num" style="font-weight:600;color:${daysColor}">${daysText}</td>
+      <td class="num" data-sort="${def.qty}" title="${escHtml(def.tip)}">${def.qty>0 ? `<span style="color:var(--red);font-weight:700">−${fmt(def.qty).toLocaleString()}</span>` : (def.target>0 ? '<span style="color:var(--green)">✓</span>' : '<span style="color:var(--text-3)">—</span>')}</td>
       <td><div class="type-bar-track" style="height:5px;width:60px"><div class="type-bar-fill" style="width:${levelPct}%;background:${levelColor}"></div></div></td>
     </tr>`;
   }).join('');
