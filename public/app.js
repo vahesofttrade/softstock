@@ -1331,11 +1331,12 @@ async function editManualRate(pid){
 
 function exportLevelsCsv(){
   const rows = lvlFilteredSortedRows();
-  const header = ['Товар','Тип','Ширина','Ply','GSM','Ед.','Остаток','Резерв','Свободно','Ожидается','30д','Расход/день','Дней'];
+  const header = ['Товар','Тип','Ширина','Ply','GSM','Ед.','Остаток','Резерв','Свободно','В пути','Заказано','30д','Расход/день','Дней'];
+  const oomX = onOrderMap();
   const lines = [header.join(';')];
   rows.forEach(r=>{
     const rq = reservedQtyFor(r.p.id);
-    lines.push([r.p.name, typeName(r.p.type), r.p.width_cm||'', r.p.ply??'', r.p.gsm||'', AU(r.p), fmt(r.balance), fmt(rq), fmt(r.balance-rq), fmt(r.pending.qty), fmt(r.u30), fmt(r.daily), isFinite(r.days)?fmt(r.days):'∞'].join(';'));
+    lines.push([r.p.name, typeName(r.p.type), r.p.width_cm||'', r.p.ply??'', r.p.gsm||'', AU(r.p), fmt(r.balance), fmt(rq), fmt(r.balance-rq), fmt(r.pending.qty), fmt((oomX[r.p.id]||{}).remaining||0), fmt(r.u30), fmt(r.daily), isFinite(r.days)?fmt(r.days):'∞'].join(';'));
   });
   const blob = new Blob(['\ufeff'+lines.join('\n')], {type:'text/csv;charset=utf-8'});
   const url = URL.createObjectURL(blob);
@@ -1612,7 +1613,8 @@ function renderLevelsCore(){
   // ---- table ----
   const rows = lvlFilteredSortedRows();
   const tbody = document.querySelector('#levelsTable tbody');
-  if(!rows.length){ tbody.innerHTML = '<tr><td colspan="13" class="empty">Нет товаров</td></tr>'; return; }
+  if(!rows.length){ tbody.innerHTML = '<tr><td colspan="14" class="empty">Нет товаров</td></tr>'; return; }
+  const oomLv = onOrderMap();
   tbody.innerHTML = rows.map(({p,balance,daily,usedManual,u30,days,pending})=>{
     const badge = balance===0 ? '<span class="badge badge-critical" style="margin-left:6px">ZERO</span>'
                 : balance<1000 ? '<span class="badge badge-soon" style="margin-left:6px">LOW</span>' : '';
@@ -1627,7 +1629,7 @@ function renderLevelsCore(){
       : (canEdit() ? `${daily>0?fmt(daily).toLocaleString():'—'} <a href="#" onclick="event.preventDefault();editManualRate(${p.id})" title="Задать ручную норму" style="opacity:.5">✏️</a>` : (daily>0?fmt(daily).toLocaleString():'—'));
     return `<tr data-pcard="${p.id}" title="Открыть карточку товара">
       <td>${dot}<span class="pname">${p.name}</span>${badge}</td>
-      <td><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${typeLabel(p.type)}</span></td>
+      <td class="lvl-type"><span style="color:${TYPE_COLOR[p.type]};font-weight:600">${typeLabel(p.type)}</span></td>
       <td>${p.width_cm??'—'}</td><td>${p.ply??'—'}</td><td>${p.gsm??'—'}</td>
       <td class="num" style="font-weight:600">${fmt(balance).toLocaleString()}${AU()==='ед.'?` <span style="font-weight:400;color:var(--text-3)">${AU(p)}</span>`:''}</td>
       ${(()=>{ const rq = reservedQtyFor(p.id); if(!(rq>0)) return '<td class="num" data-sort="0" style="color:var(--text-3)">—</td>';
@@ -1636,6 +1638,9 @@ function renderLevelsCore(){
           <span style="color:var(--amber);font-weight:600">📌 ${fmt(rq).toLocaleString()}</span>
           <div style="font-size:11px;color:${free<0?'var(--red)':'var(--text-2)'}">свободно ${fmt(free).toLocaleString()}${free<0?' ⚠️':''}</div></td>`; })()}
       <td>${pendingCell}</td>
+      ${(()=>{ const o = oomLv[p.id]; if(!o || !(o.remaining>0)) return '<td class="num" data-sort="0" style="color:var(--text-3)">—</td>';
+        const tip = Object.entries(o.bySup).filter(([,x])=>x.remaining>0).map(([sid,x])=>`${suppliers.find(s=>String(s.id)===String(sid))?.name||'?'}: заказано ${fmt(x.ordered).toLocaleString()}, отгружено ${fmt(x.shipped).toLocaleString()}, осталось ${fmt(x.remaining).toLocaleString()} (заказ от ${x.since})`).join('\n');
+        return `<td class="num" data-sort="${o.remaining}" title="${escHtml(tip)}" onclick="event.stopPropagation();showPane('orders')" style="cursor:pointer;color:#6d28d9;font-weight:600">📋 ${fmt(o.remaining).toLocaleString()}</td>`; })()}
       <td class="num" data-sort="${supStockFor(p.id).total}">${supStockCellHtml(p.id)}</td>
       <td class="num" style="color:var(--text-2)">${u30>0?fmt(u30).toLocaleString():'—'}</td>
       <td class="num">${dailyCell}</td>

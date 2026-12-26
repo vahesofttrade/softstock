@@ -687,3 +687,15 @@ tr[data-pcard]:hover td{background:var(--brand-light)}
 /* заголовки всех таблиц — жирные и тёмные (цветные заголовки сохраняют свой цвет) */
 th{font-weight:700 !important}
 .dyn-cp th,.ss-ed-table th,.pc-table th{color:var(--text);font-size:11px}
+
+/* Stock Levels: компактнее, чтобы все колонки помещались */
+#levelsTable{font-size:12.5px}
+#levelsTable th,#levelsTable td{padding-left:6px;padding-right:6px}
+#levelsTable th{letter-spacing:.02em;white-space:normal;line-height:1.25;vertical-align:bottom;min-width:42px}
+#levelsTable .type-bar-track{width:44px !important}
+#levelsTable .pname{max-width:190px}
+#levelsTable td.lvl-type{white-space:nowrap;font-size:12px;padding-left:4px}
+#levelsTable th:nth-child(2){padding-left:4px}
+@media (max-width:1440px){ #levelsTable th:last-child,#levelsTable td:last-child{display:none} #levelsTable .pname{max-width:170px} }
+#levelsTable td div:not(.type-bar-track):not(.type-bar-fill){max-width:96px;white-space:normal;line-height:1.25;font-size:10.5px}
+#levelsTable td .sup-cell-n{max-width:96px}
