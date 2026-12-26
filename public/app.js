@@ -2429,10 +2429,15 @@ function renderSupplierOrderView(){
   const lineRows = Object.keys(inOrder).map(Number).map(pid=>{
     const r = rowsById[pid]; if(!r) return null;
     const o = (oom[pid]||{bySup:{}}).bySup[sid] || { ordered:0, shipped:0, remaining:0 };
-    const gap = r.targetQty - Number(r.p.balance) - r.pending - r.onOrder;   // после всех заказов и поставок
-    return { r, o, gap };
+    const sup = supStockFor(pid).total;
+    const have = Number(r.p.balance) + r.pending + sup;                        // склад + в пути + у поставщика
+    const gap = r.targetQty - have - r.onOrder;                               // после всех заказов
+    return { r, o, gap, sup, have };
   }).filter(Boolean).sort((a,b)=>productOrderCmp(a.r.p,b.r.p));
-  const need = buildOrderRows().filter(r=>r.suggested>0 && !inOrder[r.p.id])
+  const need = buildOrderRows().map(r=>{
+      const sup = supStockFor(r.p.id).total, have = Number(r.p.balance) + r.pending + sup;
+      return { ...r, sup, have, toOrder: soRound(r.targetQty - have - r.onOrder) };
+    }).filter(r=>r.toOrder>0 && !inOrder[r.p.id])
     .sort((a,b)=>(a.daysLeft??9999)-(b.daysLeft??9999));
   const mine = need.filter(r=>String(orderSupMap[r.p.id]||'')===String(sid));
   const needShow = mine.length ? mine : need;
@@ -2440,10 +2445,13 @@ function renderSupplierOrderView(){
   box.innerHTML = `<div style="margin-top:14px">${ordList}</div>
     ${lineRows.length ? `<div class="card-title" style="margin:16px 0 6px">📋 Заказано у поставщика</div>
     <div style="overflow-x:auto"><table class="so-table">
-      <thead><tr><th>Товар</th><th>Остаток</th><th>Заказано</th><th>Уже пришло / в пути</th><th>Осталось по заказу</th><th>Нужно (цель)</th><th>Итог</th></tr></thead>
-      <tbody>${lineRows.map(({r,o,gap})=>`<tr>
+      <thead><tr><th>Товар</th><th>На складе</th><th>🚚 В пути</th><th style="color:#6d28d9">🏭 У поставщика</th><th>= Есть</th><th>Заказано</th><th>Отгружено по заказу</th><th>Осталось по заказу</th><th>Нужно (цель)</th><th>Итог</th></tr></thead>
+      <tbody>${lineRows.map(({r,o,gap,sup,have})=>`<tr>
         <td data-pcard="${r.p.id}" style="text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer">${escHtml(productLabel(r.p))}</td>
         <td class="num">${fmt(r.p.balance).toLocaleString()}</td>
+        <td class="num">${r.pending>0?fmt(r.pending).toLocaleString():'—'}</td>
+        <td class="num" style="color:#6d28d9">${sup>0?supStockCellHtml(r.p.id):'—'}</td>
+        <td class="num"><b>${fmt(have).toLocaleString()}</b></td>
         <td class="num"><b>${fmt(o.ordered).toLocaleString()}</b></td>
         <td class="num">${o.shipped>0?fmt(o.shipped).toLocaleString():'—'}</td>
         <td class="num">${fmt(o.remaining).toLocaleString()}</td>
@@ -2454,13 +2462,16 @@ function renderSupplierOrderView(){
     ${unmatched.length ? `<div style="font-size:12px;color:var(--amber);margin-top:8px">⚠️ Строк заказа без товара: ${unmatched.length} (${unmatched.slice(0,3).map(l=>escHtml(l.raw_name||'')).join(', ')}${unmatched.length>3?'…':''}) — в расчёте не участвуют.</div>` : ''}
     <div class="card-title" style="margin:16px 0 6px">➕ Ещё нужно заказать ${mine.length?'(товары этого поставщика)':'(нет в заказах)'}</div>
     ${needShow.length ? `<div style="overflow-x:auto"><table class="so-table">
-      <thead><tr><th>Товар</th><th>Остаток</th><th>Хватит на</th><th>В пути</th><th>Дозаказать</th></tr></thead>
+      <thead><tr><th>Товар</th><th>На складе</th><th>🚚 В пути</th><th style="color:#6d28d9">🏭 У поставщика</th><th>📋 В заказах</th><th>= Есть</th><th>Хватит на</th><th>Дозаказать</th></tr></thead>
       <tbody>${needShow.slice(0,40).map(r=>`<tr>
         <td data-pcard="${r.p.id}" style="text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer">${escHtml(productLabel(r.p))}</td>
         <td class="num">${fmt(r.p.balance).toLocaleString()}</td>
+        <td class="num">${r.pending>0?fmt(r.pending).toLocaleString():'—'}</td>
+        <td class="num" style="color:#6d28d9">${r.sup>0?supStockCellHtml(r.p.id):'—'}</td>
+        <td class="num">${r.onOrder>0?fmt(r.onOrder).toLocaleString():'—'}</td>
+        <td class="num"><b>${fmt(r.have+r.onOrder).toLocaleString()}</b></td>
         <td class="num" style="color:${r.daysLeft!=null&&r.daysLeft<30?'var(--amber)':'inherit'}">${dd(r.daysLeft)}</td>
-        <td class="num">${r.pending+r.onOrder>0?fmt(r.pending+r.onOrder).toLocaleString():'—'}</td>
-        <td class="num"><b style="color:var(--brand)">${fmt(r.suggested).toLocaleString()} кг</b></td>
+        <td class="num"><b style="color:var(--brand)">${fmt(r.toOrder).toLocaleString()} кг</b></td>
       </tr>`).join('')}</tbody></table></div>${needShow.length>40?`<div style="font-size:12px;color:var(--text-2)">и ещё ${needShow.length-40}… — полный список в таблице ниже</div>`:''}`
       : '<div style="font-size:12.5px;color:var(--green)">✓ С учётом заказов и поставок больше ничего заказывать не нужно.</div>'}`;
 }
