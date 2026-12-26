@@ -2305,10 +2305,16 @@ async function soHandleFile(file){
       else { base64 = await new Promise((ok,no)=>{ const fr = new FileReader(); fr.onload = ()=>ok(String(fr.result).split(',')[1]); fr.onerror = ()=>no(new Error('не удалось прочитать файл')); fr.readAsDataURL(file); }); mime = 'application/pdf'; }
       const res = await callScannerApi(base64, mime, 'order');
       if(!res.success) throw new Error(res.error||'сканер не ответил');
-      rows = (res.items||[]).map(it=>{
-        const [nm, wmm, ply, gsm, kg] = Array.isArray(it) ? it : [it.name_original||it.name_en, it.width_mm, it.layers, it.gsm, it.net_weight_kg ?? (it.net_weight_t!=null ? it.net_weight_t*1000 : null)];
-        return { raw:String(nm||'').trim(), width: ssResolveWidth(ssNum(wmm), 'mm'), ply: ssNum(ply)||null, gsm: ssNum(gsm)||null, qty: ssNum(kg) };
+      // [name, gsm, ply, format_mm, diameter_mm, pack, core_mm, qty, qty_unit] — как написано в заказе
+      const raw = (res.items||[]).filter(Array.isArray).map(it=>{
+        const [nm, gsm, ply, wmm, dia, pack, core, qty, unit] = it;
+        return { raw:String(nm||'').trim(), width: ssResolveWidth(ssNum(wmm), 'mm'), ply: ssNum(ply)||null, gsm: ssNum(gsm)||null,
+          q: ssNum(qty), unit: String(unit||'').toLowerCase(), pack: ssNum(pack) };
       });
+      // единица: как сказал сканер; если не сказал — тонны, когда все количества небольшие
+      const allSmall = raw.every(r=>!(r.q>100));
+      rows = raw.map(r=>({ raw:r.raw, width:r.width, ply:r.ply, gsm:r.gsm,
+        qty: (r.unit==='kg' || (!r.unit && !allSmall)) ? r.q : r.q*1000 }));
     } else {
       let aoa;
       if(name.endsWith('.csv') || name.endsWith('.txt')){

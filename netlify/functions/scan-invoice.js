@@ -42,16 +42,19 @@ exports.handler = async (event) => {
     + 'gsm = grammage (гр, г/м2, плотность). kg = quantity in KILOGRAMS (if the list is in tonnes, multiply by 1000; "1,885" in a tonnes column = 1885). '
     + 'Use null for anything missing. Skip group headers, totals and empty rows.';
   // Заказ поставщику: таблица «наименование, плотность, слойность, формат мм, … тн»
-  const ORDER_PROMPT = 'This is a purchase ORDER for paper base rolls (бумага-основа) sent to a supplier. Extract EVERY order line. '
-    + 'Return ONLY a JSON array of arrays, one per line, no markdown: [name, width_mm, ply, gsm, kg]. '
-    + 'name = product name exactly as written (e.g. "БУМАГА-ОСНОВА БП D", "БУМАГА-ОСНОВА НП"). '
-    + 'width_mm = формат in millimetres (e.g. 180, 1350). Do NOT confuse it with диаметр намотки (roll diameter, often 1200) or гильза (core, often 76). '
-    + 'ply = слойность. gsm = плотность (граммаж). kg = ordered quantity in KILOGRAMS: the quantity column is usually тн (tonnes) — multiply by 1000 (5 тн → 5000). '
-    + 'The column УПАКОВКА is rolls per pack, not quantity. Use null for anything missing. Skip headers, totals and empty rows.';
-  const fast = kind === 'stock' || kind === 'order';
+  const ORDER_PROMPT = 'This is a purchase ORDER table for paper base rolls (бумага-основа). Typical columns, left to right: '
+    + 'Наименование | плотность (граммаж) | слойность | формат, мм | диаметр намотки, мм | УПАКОВКА | гильза | тн. '
+    + 'Extract EVERY data row. Return ONLY a JSON array of arrays, one per row, no markdown, copying each cell AS WRITTEN (no conversion): '
+    + '[name, gsm, ply, format_mm, diameter_mm, pack, core_mm, qty, qty_unit]. '
+    + 'gsm = плотность; ply = слойность; format_mm = формат (e.g. 180, 1350); diameter_mm = диаметр намотки (often 1200); '
+    + 'pack = УПАКОВКА (rolls per pack, e.g. 15, 12, 9 — this is NOT the quantity); core_mm = гильза (often 76); '
+    + 'qty = the ORDERED QUANTITY from the LAST column (header тн / тонн / кг / кол-во), e.g. 3, 5, 10, 20; '
+    + 'qty_unit = "t" if that column is in tonnes (тн, т, тонн) or "kg" if in kilograms. '
+    + 'Read each row carefully across: the quantity is the rightmost number of the row. Use null for empty cells. Skip headers, totals and empty rows.';
+  const fast = kind === 'stock';   // заказ — точная модель: таблица короткая, ошибка в количестве дорогая
   const payload = {
     model: fast ? (process.env.SCANNER_FAST_MODEL || 'claude-haiku-4-5') : 'claude-sonnet-4-6',
-    max_tokens: fast ? 3000 : 4000,
+    max_tokens: fast || kind === 'order' ? 3000 : 4000,
     messages: [{
       role: 'user',
       content: [
