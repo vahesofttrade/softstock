@@ -213,7 +213,7 @@ function toggleSidebar(force){
 // ---------------------------------------------------------------
 async function refreshAll(){
   await loadWorkshops();
-  await Promise.all([loadProducts(), loadSuppliers(), loadDeliveries(), loadStockLog(), loadReservations(), loadProfileNames(), loadSupStock()]);
+  await Promise.all([loadProducts(), loadSuppliers(), loadDeliveries(), loadStockLog(), loadReservations(), loadProfileNames(), loadSupStock(), loadSupplierOrders()]);
   // после загрузки крупных отгрузок пересчитываем расход (они исключаются из среднего)
   loadDynamics(true).then(()=>{ if(dynLarge && dynLarge.length){ try{ renderLevels(); renderForecast(); renderDashboard(); }catch(e){} } try{ renderOrders(); }catch(e){} });
   applyWorkshopScope();
@@ -1927,7 +1927,7 @@ let orderQtyMap = {};   // pid -> qty typed by user
 let orderSupMap = {};   // pid -> supplier_id (string) chosen by user
 
 function refreshOrders(){
-  Promise.all([loadProducts(), loadDeliveries(), loadStockLog(), loadSuppliers()]).then(()=>{
+  Promise.all([loadProducts(), loadDeliveries(), loadStockLog(), loadSuppliers(), loadSupplierOrders()]).then(()=>{
     fillOrderSupplierOptions(); renderOrders();
   });
 }
@@ -1972,6 +1972,7 @@ function buildOrderRows(){
   deliveries.filter(d=>d.status==='pending').forEach(d=>{
     pendingByProduct[d.product_id] = (pendingByProduct[d.product_id]||0) + Number(d.quantity);
   });
+  const oom = onOrderMap();
   return products.map(p=>{
     const manual = manualDailyRate(p);
     const usedManual = orderRateMode==='manual' && manual!=null;
@@ -1980,13 +1981,14 @@ function buildOrderRows(){
     const targetMonths = getOrderTypeTarget(p.type);
     const targetQty = Math.round(monthly*targetMonths);
     const pending = pendingByProduct[p.id]||0;
-    const alreadyHave = Number(p.balance)+pending;
+    const onOrder = (oom[p.id]||{}).remaining||0;      // заказано у поставщиков, ещё не отгружено
+    const alreadyHave = Number(p.balance)+pending+onOrder;
     const rawSuggested = Math.max(0, targetQty-alreadyHave);
     const suggested = rawSuggested>0 ? Math.ceil(rawSuggested/500)*500 : 0;
     const daysLeft = rate>0 ? Math.floor(Number(p.balance)/rate) : (Number(p.balance)>0 ? null : 0);
     const hasRate = rate>0;
     const status = !hasRate ? 'noRate' : suggested>0 ? 'needsOrder' : 'okStock';
-    return {p, rate, monthly, usedManual, targetMonths, targetQty, pending, suggested, daysLeft, hasRate, status};
+    return {p, rate, monthly, usedManual, targetMonths, targetQty, pending, onOrder, suggested, daysLeft, hasRate, status};
   });
 }
 
@@ -2099,7 +2101,7 @@ function orderRowHtml(r){
     <td>${p.width_cm??'—'}</td><td>${p.ply??'—'}</td><td>${p.gsm??'—'}</td>
     <td class="num" style="color:${balColor};font-weight:600">${fmt(p.balance).toLocaleString()}${p.balance==0?' <span class="badge badge-critical" style="margin-left:2px">ZERO</span>':''}</td>
     <td class="num" style="font-weight:600;color:${daysColor}">${r.daysLeft==null?'<span style="color:var(--text-3);font-weight:400">∞</span>':r.daysLeft+'d'}${urgent?' 🚨':''}</td>
-    <td class="num" data-sort="${r.pending}">${r.pending>0?pendingCellHtml(p.id):'—'}</td>
+    <td class="num" data-sort="${r.pending+r.onOrder}">${r.pending>0?pendingCellHtml(p.id):(r.onOrder>0?'':'—')}${r.onOrder>0?`<div style="font-size:11px;color:#6d28d9;font-weight:600" title="Заказано у поставщика, ещё не отгружено">📋 в заказе ${fmt(r.onOrder).toLocaleString()}</div>`:''}</td>
     <td class="num" data-sort="${supStockFor(p.id).total}">${supStockCellHtml(p.id)}</td>
     <td class="num" style="color:var(--text-2)">${r.monthly>0?fmt(r.monthly).toLocaleString()+' '+AU(p)+(r.usedManual?' <span style="font-size:10px;font-weight:600;color:var(--brand)">ручн.</span>':(orderRateMode==='manual'?' <span style="font-size:10px;color:var(--text-3)" title="Ручной нормы нет — взято взвешенное среднее">взв.</span>':'')):'—'}</td>
     <td>${dynOrderCell(p.id)}</td>
@@ -2252,7 +2254,213 @@ function exportOrderExcelBySupplier(){
   const a = document.createElement('a'); a.href=url; a.download='order-by-supplier-'+todayISO()+'.csv'; a.click(); URL.revokeObjectURL(url);
 }
 
+
+// ---------------------------------------------------------------
+// ORDERS — заказ поставщику: сканер заказа, «заказано» и «дозаказать»
+// Осталось по заказу = заказано − поставки этого поставщика по товару с даты заказа.
+// ---------------------------------------------------------------
+let supplierOrders = [];      // открытые заказы с supplier_order_lines
+let soRows = null;            // строки, распознанные из файла (до сохранения)
+async function loadSupplierOrders(){
+  const { data, error } = await sb.from('supplier_orders').select('*, supplier_order_lines(*)').eq('status','open').order('order_date');
+  supplierOrders = error ? [] : (data||[]);
+}
+// pid -> { ordered, shipped, remaining, bySup:{sid:{...}} } по открытым заказам
+function onOrderMap(){
+  const out = {};
+  const groups = {};   // sid|pid -> {ordered, since}
+  supplierOrders.forEach(o=>{
+    (o.supplier_order_lines||[]).forEach(l=>{
+      if(!l.product_id) return;
+      const k = (o.supplier_id||'')+'|'+l.product_id;
+      const g = groups[k] || (groups[k] = { sid:o.supplier_id, pid:l.product_id, ordered:0, since:o.order_date });
+      g.ordered += Number(l.qty_kg)||0;
+      if(o.order_date < g.since) g.since = o.order_date;
+    });
+  });
+  Object.values(groups).forEach(g=>{
+    const shipped = allDeliveries.filter(d=>d.product_id===g.pid && String(d.supplier_id||'')===String(g.sid||'') &&
+      String(d.created_at||d.expected_date||'').slice(0,10) >= g.since).reduce((a,d)=>a+Number(d.quantity),0);
+    const rem = Math.max(0, g.ordered - shipped);
+    const o = out[g.pid] || (out[g.pid] = { ordered:0, shipped:0, remaining:0, bySup:{} });
+    o.ordered += g.ordered; o.shipped += shipped; o.remaining += rem;
+    o.bySup[g.sid||''] = { ordered:g.ordered, shipped, remaining:rem, since:g.since };
+  });
+  return out;
+}
+const soRound = v => v>0 ? Math.ceil(v/500)*500 : 0;
+
+async function soHandleFile(file){
+  if(!file) return;
+  const err = document.getElementById('soError'), st = document.getElementById('soStatus');
+  err.textContent = ''; st.textContent = 'Читаю файл…';
+  try{
+    const name = file.name.toLowerCase();
+    const isPdf = file.type==='application/pdf' || name.endsWith('.pdf');
+    let rows = [];
+    if(file.type.startsWith('image/') || isPdf){
+      st.textContent = 'Распознаю заказ сканером… (обычно 5–20 сек)';
+      let base64, mime;
+      if(file.type.startsWith('image/')){ const r = await resizeImageForScan(file, 2000, 0.85); base64 = r.base64; mime = r.mimeType; }
+      else { base64 = await new Promise((ok,no)=>{ const fr = new FileReader(); fr.onload = ()=>ok(String(fr.result).split(',')[1]); fr.onerror = ()=>no(new Error('не удалось прочитать файл')); fr.readAsDataURL(file); }); mime = 'application/pdf'; }
+      const res = await callScannerApi(base64, mime, 'order');
+      if(!res.success) throw new Error(res.error||'сканер не ответил');
+      rows = (res.items||[]).map(it=>{
+        const [nm, wmm, ply, gsm, kg] = Array.isArray(it) ? it : [it.name_original||it.name_en, it.width_mm, it.layers, it.gsm, it.net_weight_kg ?? (it.net_weight_t!=null ? it.net_weight_t*1000 : null)];
+        return { raw:String(nm||'').trim(), width: ssResolveWidth(ssNum(wmm), 'mm'), ply: ssNum(ply)||null, gsm: ssNum(gsm)||null, qty: ssNum(kg) };
+      });
+    } else {
+      let aoa;
+      if(name.endsWith('.csv') || name.endsWith('.txt')){
+        const text = await file.text();
+        const sep = (text.match(/\t/g)||[]).length > (text.match(/;/g)||[]).length ? '\t' : ((text.match(/;/g)||[]).length ? ';' : ',');
+        aoa = text.split(/\r?\n/).map(l=>l.split(sep));
+      } else {
+        await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+        const wb = XLSX.read(await file.arrayBuffer(), { type:'array' });
+        aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header:1, raw:true, defval:'' });
+      }
+      // «тн» в заголовке — это количество в тоннах; «диаметр намотки, мм» и «гильза» — не формат
+      aoa = aoa.map((r,i)=> i<15 ? r.map(c=>{ const s = String(c).trim();
+        if(/^т\.?н\.?$|^тн\b/i.test(s)) return 'количество, тонн';
+        if(/диаметр|намотк|гильз|упаков/i.test(s)) return '';
+        return c; }) : r);
+      const p = ssRowsFromTable(aoa);
+      rows = p.rows.map(r=>({ raw:r.raw, width:r.width, ply:r.ply, gsm:r.gsm, qty: p.unit==='t' ? r.qtyRaw*1000 : r.qtyRaw }));
+    }
+    rows = rows.filter(r=>r.qty>0);
+    if(!rows.length) throw new Error('в файле не нашлось строк заказа');
+    soRows = rows.map(r=>{ r.typeHint = ssTypeHint(r.raw); const m = ssAutoMatch(r); return { ...r, pid:m.id, cands:m.cands, on:true }; });
+    st.textContent = `Найдено строк: ${soRows.length}. Проверьте товары и сохраните.`;
+    renderSoPreview();
+  }catch(e){ st.textContent = ''; err.textContent = 'Ошибка: '+e.message; }
+}
+function renderSoPreview(){
+  const box = document.getElementById('soPreview'); if(!box) return;
+  if(!soRows){ box.innerHTML = ''; return; }
+  const opt = (r) => {
+    const ids = new Set(r.cands.map(p=>p.id));
+    const rest = products.filter(p=>!ids.has(p.id)).sort(productOrderCmp);
+    return '<option value="">— не сопоставлен —</option>' +
+      (r.cands.length ? `<optgroup label="Подходят по формату">${r.cands.map(p=>`<option value="${p.id}" ${p.id===r.pid?'selected':''}>${escHtml(productLabel(p))}</option>`).join('')}</optgroup>` : '') +
+      `<optgroup label="Все товары">${rest.map(p=>`<option value="${p.id}" ${p.id===r.pid?'selected':''}>${escHtml(productLabel(p))}</option>`).join('')}</optgroup>`;
+  };
+  const total = soRows.filter(r=>r.on).reduce((a,r)=>a+(Number(r.qty)||0),0);
+  const unmatched = soRows.filter(r=>r.on && !r.pid).length;
+  box.innerHTML = `<div style="overflow-x:auto;margin-top:12px"><table class="so-table">
+    <thead><tr><th></th><th>В заказе</th><th>Ширина</th><th>Ply</th><th>GSM</th><th>Кол-во, кг</th><th>Наш товар</th></tr></thead>
+    <tbody>${soRows.map((r,i)=>`<tr class="${!r.pid?'so-unm':''}">
+      <td><input type="checkbox" ${r.on?'checked':''} onchange="soRows[${i}].on=this.checked;renderSoPreview()"></td>
+      <td>${escHtml(r.raw)}${r.typeHint?` <span class="ss-tag" style="background:var(--surface-2)">${escHtml(typeLabel(r.typeHint))}</span>`:''}</td>
+      <td>${r.width??'—'}</td><td>${r.ply??'—'}</td><td>${r.gsm??'—'}</td>
+      <td><input type="number" min="0" step="100" value="${r.qty}" style="width:100px" oninput="soRows[${i}].qty=parseFloat(this.value)||0"></td>
+      <td><select style="max-width:330px" onchange="soRows[${i}].pid=this.value?+this.value:null;renderSoPreview()">${opt(r)}</select></td>
+    </tr>`).join('')}</tbody></table></div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">
+      <b>Итого: ${fmt(total).toLocaleString()} кг (${fmt(total/1000).toLocaleString()} т)</b>
+      ${unmatched?`<span style="color:var(--amber);font-size:12.5px">⚠️ ${unmatched} строк без товара — они сохранятся, но не попадут в расчёт</span>`:''}
+      <span style="margin-left:auto"></span>
+      <button class="btn btn-ghost btn-sm" onclick="soRows=null;renderSoPreview();document.getElementById('soStatus').textContent=''">Отмена</button>
+      <button class="btn btn-brand btn-sm" id="soSaveBtn" onclick="saveSupplierOrder()">💾 Сохранить заказ</button>
+    </div>`;
+}
+async function saveSupplierOrder(){
+  const err = document.getElementById('soError'); err.textContent = '';
+  if(!canEdit()){ err.textContent = 'У вас нет прав на эту операцию.'; return; }
+  const sid = document.getElementById('so-supplier').value;
+  if(!sid){ err.textContent = 'Выберите поставщика.'; return; }
+  const lines = (soRows||[]).filter(r=>r.on && r.qty>0);
+  if(!lines.length){ err.textContent = 'Нет выбранных строк.'; return; }
+  const btn = document.getElementById('soSaveBtn'); btn.disabled = true;
+  const { data: o, error } = await sb.from('supplier_orders').insert({
+    supplier_id:+sid, order_date: document.getElementById('so-date').value || todayISO(),
+    doc_no: document.getElementById('so-doc').value.trim() || null }).select('id').single();
+  if(error){ btn.disabled = false; err.textContent = /supplier_orders/.test(error.message) ? 'Выполните migration_supplier_orders.sql в Supabase' : error.message; return; }
+  const { error: e2 } = await sb.from('supplier_order_lines').insert(lines.map(r=>({ order_id:o.id, product_id:r.pid||null, raw_name:r.raw,
+    width_cm:r.width??null, ply:r.ply!=null?Math.round(r.ply):null, gsm:r.gsm??null, qty_kg:r.qty })));
+  btn.disabled = false;
+  if(e2){ await sb.from('supplier_orders').delete().eq('id', o.id); err.textContent = e2.message; return; }
+  toast('Заказ сохранён ✓');
+  soRows = null; document.getElementById('soStatus').textContent = ''; document.getElementById('so-doc').value = '';
+  await loadSupplierOrders();
+  renderOrders();
+}
+async function closeSupplierOrder(id, del){
+  if(!canEdit()) return;
+  const o = supplierOrders.find(x=>x.id===id); if(!o) return;
+  if(!confirm(del ? `Удалить заказ ${o.doc_no?'№'+o.doc_no+' ':''}от ${o.order_date}? Строки заказа удалятся.` :
+      `Закрыть заказ ${o.doc_no?'№'+o.doc_no+' ':''}от ${o.order_date}? Он перестанет учитываться как «заказано».`)) return;
+  const q = del ? sb.from('supplier_orders').delete().eq('id', id) : sb.from('supplier_orders').update({ status:'closed', closed_at:new Date().toISOString() }).eq('id', id);
+  const { error } = await q;
+  if(error){ toast(error.message, true); return; }
+  toast(del ? 'Заказ удалён' : 'Заказ закрыт ✓');
+  await loadSupplierOrders();
+  renderOrders();
+}
+function renderSupplierOrderView(){
+  const box = document.getElementById('soView'); if(!box) return;
+  const sel = document.getElementById('so-supplier');
+  if(sel && sel.options.length<=1){
+    sel.innerHTML = '<option value="">— поставщик —</option>' + suppliers.map(s=>`<option value="${s.id}">${escHtml(s.name)}</option>`).join('');
+    try{ const v = localStorage.getItem('ss_so_sup'); if(v && suppliers.some(s=>String(s.id)===v)) sel.value = v; }catch(e){}
+  }
+  const dt = document.getElementById('so-date'); if(dt && !dt.value) dt.value = todayISO();
+  const sid = sel ? sel.value : '';
+  if(!sid){ box.innerHTML = '<div style="font-size:12.5px;color:var(--text-2);margin-top:10px">Выберите поставщика, чтобы увидеть, что у него заказано и что ещё нужно дозаказать.</div>'; return; }
+  const ids = new Set(products.map(p=>p.id));
+  const orders = supplierOrders.filter(o=>String(o.supplier_id)===String(sid));
+  const oom = onOrderMap();
+  const rowsById = {}; buildOrderRows().forEach(r=>{ rowsById[r.p.id] = r; });
+  // товары в открытых заказах поставщика (текущего цеха)
+  const inOrder = {};
+  orders.forEach(o=>(o.supplier_order_lines||[]).forEach(l=>{ if(l.product_id && ids.has(l.product_id)) inOrder[l.product_id] = true; }));
+  const unmatched = orders.flatMap(o=>(o.supplier_order_lines||[]).filter(l=>!l.product_id));
+  const ordList = orders.length ? orders.map(o=>{
+      const kg = (o.supplier_order_lines||[]).reduce((a,l)=>a+Number(l.qty_kg),0);
+      return `<div class="so-ord"><span>📋 <b>${o.doc_no?'№'+escHtml(o.doc_no):'Заказ'}</b> от ${o.order_date.slice(8,10)}.${o.order_date.slice(5,7)}.${o.order_date.slice(0,4)} · ${(o.supplier_order_lines||[]).length} поз. · ${fmt(kg).toLocaleString()} кг</span>
+        ${canEdit()?`<span><button class="btn btn-ghost btn-sm" onclick="closeSupplierOrder(${o.id})">✓ Закрыть</button> <button class="btn-icon" title="Удалить" onclick="closeSupplierOrder(${o.id},true)">🗑</button></span>`:''}</div>`; }).join('')
+    : '<div style="font-size:12.5px;color:var(--text-2)">Открытых заказов у этого поставщика нет — загрузите заказ сканером.</div>';
+  const lineRows = Object.keys(inOrder).map(Number).map(pid=>{
+    const r = rowsById[pid]; if(!r) return null;
+    const o = (oom[pid]||{bySup:{}}).bySup[sid] || { ordered:0, shipped:0, remaining:0 };
+    const gap = r.targetQty - Number(r.p.balance) - r.pending - r.onOrder;   // после всех заказов и поставок
+    return { r, o, gap };
+  }).filter(Boolean).sort((a,b)=>productOrderCmp(a.r.p,b.r.p));
+  const need = buildOrderRows().filter(r=>r.suggested>0 && !inOrder[r.p.id])
+    .sort((a,b)=>(a.daysLeft??9999)-(b.daysLeft??9999));
+  const mine = need.filter(r=>String(orderSupMap[r.p.id]||'')===String(sid));
+  const needShow = mine.length ? mine : need;
+  const dd = d => d==null ? '—' : d+' дн.';
+  box.innerHTML = `<div style="margin-top:14px">${ordList}</div>
+    ${lineRows.length ? `<div class="card-title" style="margin:16px 0 6px">📋 Заказано у поставщика</div>
+    <div style="overflow-x:auto"><table class="so-table">
+      <thead><tr><th>Товар</th><th>Остаток</th><th>Заказано</th><th>Уже пришло / в пути</th><th>Осталось по заказу</th><th>Нужно (цель)</th><th>Итог</th></tr></thead>
+      <tbody>${lineRows.map(({r,o,gap})=>`<tr>
+        <td data-pcard="${r.p.id}" style="text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer">${escHtml(productLabel(r.p))}</td>
+        <td class="num">${fmt(r.p.balance).toLocaleString()}</td>
+        <td class="num"><b>${fmt(o.ordered).toLocaleString()}</b></td>
+        <td class="num">${o.shipped>0?fmt(o.shipped).toLocaleString():'—'}</td>
+        <td class="num">${fmt(o.remaining).toLocaleString()}</td>
+        <td class="num" title="${r.targetMonths} мес. × ${fmt(r.monthly).toLocaleString()} кг/мес">${fmt(r.targetQty).toLocaleString()}</td>
+        <td>${gap>0 ? `<span class="badge badge-soon">➕ дозаказать ${fmt(soRound(gap)).toLocaleString()} кг</span>` :
+             `<span class="badge badge-ok">✓ хватает${gap<-500?` · запас ${fmt(-gap).toLocaleString()} кг`:''}</span>`}</td>
+      </tr>`).join('')}</tbody></table></div>` : ''}
+    ${unmatched.length ? `<div style="font-size:12px;color:var(--amber);margin-top:8px">⚠️ Строк заказа без товара: ${unmatched.length} (${unmatched.slice(0,3).map(l=>escHtml(l.raw_name||'')).join(', ')}${unmatched.length>3?'…':''}) — в расчёте не участвуют.</div>` : ''}
+    <div class="card-title" style="margin:16px 0 6px">➕ Ещё нужно заказать ${mine.length?'(товары этого поставщика)':'(нет в заказах)'}</div>
+    ${needShow.length ? `<div style="overflow-x:auto"><table class="so-table">
+      <thead><tr><th>Товар</th><th>Остаток</th><th>Хватит на</th><th>В пути</th><th>Дозаказать</th></tr></thead>
+      <tbody>${needShow.slice(0,40).map(r=>`<tr>
+        <td data-pcard="${r.p.id}" style="text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer">${escHtml(productLabel(r.p))}</td>
+        <td class="num">${fmt(r.p.balance).toLocaleString()}</td>
+        <td class="num" style="color:${r.daysLeft!=null&&r.daysLeft<30?'var(--amber)':'inherit'}">${dd(r.daysLeft)}</td>
+        <td class="num">${r.pending+r.onOrder>0?fmt(r.pending+r.onOrder).toLocaleString():'—'}</td>
+        <td class="num"><b style="color:var(--brand)">${fmt(r.suggested).toLocaleString()} кг</b></td>
+      </tr>`).join('')}</tbody></table></div>${needShow.length>40?`<div style="font-size:12px;color:var(--text-2)">и ещё ${needShow.length-40}… — полный список в таблице ниже</div>`:''}`
+      : '<div style="font-size:12.5px;color:var(--green)">✓ С учётом заказов и поставок больше ничего заказывать не нужно.</div>'}`;
+}
+
 function renderOrders(){
+  try{ renderSupplierOrderView(); renderSoPreview(); }catch(e){ console.error(e); }
   syncOrderRateToggle();
   renderOrderTypeTargets();
   renderOrderTypeFilterBar();

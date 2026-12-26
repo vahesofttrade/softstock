@@ -332,6 +332,24 @@
         </div>
       </div>
 
+      <div class="card" id="soCard">
+        <div class="card-title" style="margin-bottom:4px">📥 Заказ поставщику</div>
+        <div style="font-size:12px;color:var(--text-2);margin-bottom:12px">Загрузите заказ (фото, скан, PDF или Excel) — сканер распознает строки и сопоставит с товарами. Затем видно, что заказано у поставщика и что ещё нужно дозаказать.</div>
+        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+          <div class="form-row"><label>Поставщик</label><select id="so-supplier" onchange="try{localStorage.setItem('ss_so_sup',this.value)}catch(e){};renderSupplierOrderView()"><option value="">— поставщик —</option></select></div>
+          <div class="form-row"><label>Дата заказа</label><input type="date" id="so-date"></div>
+          <div class="form-row"><label>№ заказа (необязательно)</label><input type="text" id="so-doc" placeholder="напр. 12/2026"></div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn btn-brand btn-sm" onclick="document.getElementById('soFile').click()">📷 Сканировать заказ</button>
+          <input type="file" id="soFile" accept="image/*,application/pdf,.xlsx,.xls,.csv,.txt" style="display:none" onchange="soHandleFile(this.files[0]); this.value=''">
+          <span id="soStatus" style="font-size:12.5px;color:var(--text-2)"></span>
+        </div>
+        <div class="auth-error" id="soError"></div>
+        <div id="soPreview"></div>
+        <div id="soView"></div>
+      </div>
+
       <div class="card">
         <div class="card-title" style="margin-bottom:4px">🎯 Target stock per type (months)</div>
         <div style="font-size:12px;color:var(--text-2);margin-bottom:4px">Order = monthly need × target − current − pending.</div>

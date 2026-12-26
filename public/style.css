@@ -675,3 +675,11 @@ tr[data-pcard]:hover td{background:var(--brand-light)}
 .pic-stat-v{font-size:15px;font-weight:700;margin-top:2px}
 .pic-bars{display:flex;gap:3px;align-items:flex-end;height:58px}
 .pic-bars div{flex:1;background:var(--brand);border-radius:2px 2px 0 0}
+
+/* Orders — заказ поставщику */
+.so-table{width:100%;border-collapse:collapse;font-size:13px}
+.so-table th{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-2);text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.so-table td{padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:middle}
+.so-table tr.so-unm td{background:var(--tint-amber)}
+.so-ord{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:6px;font-size:13px;background:var(--surface-2)}
+.so-table .badge{white-space:nowrap}
