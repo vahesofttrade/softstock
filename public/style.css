@@ -185,7 +185,7 @@ input,select,textarea{font-family:inherit;font-size:14px}
 /* ---------- table ---------- */
 table{width:max-content;min-width:100%;border-collapse:collapse;font-size:13px}
 th{
-  text-align:left;color:var(--text);font-weight:700;font-size:11px;
+  text-align:left;color:var(--text);font-weight:600;font-size:11px;
   text-transform:uppercase;letter-spacing:.04em;
   padding:8px 10px;border-bottom:1px solid var(--border);white-space:nowrap;
 }
@@ -678,14 +678,14 @@ tr[data-pcard]:hover td{background:var(--brand-light)}
 
 /* Orders — заказ поставщику */
 .so-table{width:100%;border-collapse:collapse;font-size:13px}
-.so-table th{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text);text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.so-table th{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--text);text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
 .so-table td{padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:middle}
 .so-table tr.so-unm td{background:var(--tint-amber)}
 .so-ord{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:6px;font-size:13px;background:var(--surface-2)}
 .so-table .badge{white-space:nowrap}
 
 /* заголовки всех таблиц — жирные и тёмные (цветные заголовки сохраняют свой цвет) */
-th{font-weight:700 !important}
+th{font-weight:600 !important}
 .dyn-cp th,.ss-ed-table th,.pc-table th{color:var(--text);font-size:11px}
 
 /* Stock Levels: компактнее, чтобы все колонки помещались */
