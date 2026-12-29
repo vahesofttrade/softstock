@@ -1920,7 +1920,7 @@ function renderForecast(){
           ${r.rateLabel==='manual'?`<span style="font-size:10px;color:var(--brand-dark);padding:2px 8px;background:var(--brand-light);border-radius:99px;border:1px solid var(--brand)">✏️ ручная</span>`:''}
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-          <div class="fc-box"><div class="fc-box-lbl">📦 Остаток</div><div class="fc-box-val">${fmtKgT(r.balance, p)}</div>${(()=>{ const rq = reservedQtyFor(p.id); if(!(rq>0)) return '';
+          <div class="fc-box"><div class="fc-box-lbl">📦 Остаток</div><div class="fc-box-val">${fmtKgT(r.balance, p)}</div>${(()=>{ const oq = orderLinesFor(p.id).remaining; return oq>0 ? `<div style="font-size:10.5px;margin-top:3px;color:#6d28d9;font-weight:600">📋 в заказе ${fmt(oq).toLocaleString()}</div>` : ''; })()}${(()=>{ const rq = reservedQtyFor(p.id); if(!(rq>0)) return '';
             const free = r.balance - rq;
             return `<div style="font-size:10.5px;margin-top:3px;color:var(--amber)" title="${escHtml(resTip(p.id))}">📌 резерв ${fmt(rq).toLocaleString()} · <span style="color:${free<0?'var(--red)':'var(--text-2)'}">свободно ${fmt(free).toLocaleString()}</span></div>`; })()}</div>
           <div class="fc-box"><div class="fc-box-lbl">📉 В день</div><div class="fc-box-val">${r.rate>0?fmt(r.rate).toLocaleString()+' '+AU(p)+'/д':'—'}${p.manual_monthly_rate>0?`<div style="font-size:9px;color:var(--text-2)">${fmt(p.manual_monthly_rate).toLocaleString()} ${AU(p)}/мес</div>`:''}</div></div>
@@ -1929,6 +1929,14 @@ function renderForecast(){
         </div>
         <div style="font-size:11px;color:var(--text-2);padding:4px 0;border-top:1px solid ${s.border}">${r.urgency==='out'?'⛔ <strong>Закончился</strong> — '+(r.rate>0?'расход '+fmt(r.rate).toLocaleString()+' '+AU(p)+'/день, ':'расхода нет, но приоритет '+(r.p.priority==='high'?'High':'Medium')+' — ')+'нужен заказ':'⏱ '+(r.daysLeft==null?'<strong>норма не задана</strong>':'<strong>'+r.daysLeft+' дн.</strong> осталось')}</div>
         ${deliverySection}
+        ${(()=>{ const ol = orderLinesFor(p.id); if(!ol.lines.length) return '';
+          return `<div style="border-top:1px solid ${s.border};padding-top:6px;font-size:11px">
+            <div style="font-weight:600;color:#6d28d9;margin-bottom:3px">📋 Заказано у поставщика: осталось ${fmt(ol.remaining).toLocaleString()} ${AU(p)}</div>
+            ${ol.lines.slice(0,3).map(x=>`<div style="display:flex;justify-content:space-between;gap:6px;color:var(--text-2)" title="Заказано ${fmt(x.qty).toLocaleString()}; по поставщику отгружено ${fmt((ol.bySup[x.sid||'']||{}).shipped||0).toLocaleString()}">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(x.sup)}${x.doc?' · №'+escHtml(x.doc):''} <span style="color:var(--text-3)">· ${x.date.slice(8,10)}.${x.date.slice(5,7)}</span></span><b>${fmt(x.qty).toLocaleString()} ${AU(p)}</b></div>`).join('')}
+            ${ol.lines.length>3?`<div style="color:var(--text-3)">и ещё ${ol.lines.length-3}…</div>`:''}
+            ${ol.shipped>0?`<div style="color:var(--text-3)">уже отгружено по заказам: ${fmt(ol.shipped).toLocaleString()} ${AU(p)}</div>`:''}
+          </div>`; })()}
         ${(()=>{ const rs = reservationsFor(p.id); if(!rs.length) return '';
           return `<div style="border-top:1px solid ${s.border};padding-top:6px;font-size:11px">
             <div style="font-weight:600;color:var(--amber);margin-bottom:3px">📌 Резерв (${rs.length})</div>
@@ -2324,6 +2332,17 @@ function onOrderMap(){
   return out;
 }
 const soRound = v => v>0 ? Math.ceil(v/500)*500 : 0;
+// строки открытых заказов по товару: [{sup, doc, date, ordered, remaining(по поставщику)}]
+function orderLinesFor(pid){
+  const o = onOrderMap()[pid]; if(!o) return { remaining:0, ordered:0, lines:[] };
+  const lines = [];
+  supplierOrders.forEach(so=>(so.supplier_order_lines||[]).forEach(l=>{
+    if(l.product_id!==pid) return;
+    lines.push({ sid:so.supplier_id, sup:(suppliers.find(x=>x.id===so.supplier_id)||{}).name||'—', doc:so.doc_no, date:so.order_date, qty:Number(l.qty_kg)||0 });
+  }));
+  return { remaining:o.remaining, ordered:o.ordered, shipped:o.shipped, bySup:o.bySup, lines };
+}
+const fmtD = d => d ? d.slice(8,10)+'.'+d.slice(5,7)+'.'+d.slice(0,4) : '';
 
 async function soHandleFile(file){
   if(!file) return;
@@ -4005,6 +4024,7 @@ function openProductCard(pid){
   const pend = deliveries.filter(d=>d.product_id===p.id && d.status==='pending');
   const pendQty = pend.reduce((a,d)=>a+Number(d.quantity||0),0);
   const reserved = (typeof reservedQtyFor==='function') ? reservedQtyFor(p.id) : 0;
+  const pcOl = orderLinesFor(p.id);
 
   document.getElementById('pcTitle').textContent = p.name;
   document.querySelectorAll('.au-pc').forEach(e=>e.textContent = AU(p));
@@ -4018,11 +4038,17 @@ function openProductCard(pid){
     stat('Хватит на', bal<=0 ? 'закончился' : days==null ? '∞' : days+' дн.', daysColor) +
     stat('Расход за 30 дн.', u30>0 ? fmt(u30).toLocaleString()+' '+AU(p) : '—') +
     (reserved>0 ? stat('В резерве', fmt(reserved).toLocaleString()+' '+AU(p), 'var(--amber)') : '') +
-    (pendQty>0 ? stat('Ожидается', '+'+fmt(pendQty).toLocaleString()+' '+AU(p), 'var(--brand)') : '');
+    (pendQty>0 ? stat('Ожидается', '+'+fmt(pendQty).toLocaleString()+' '+AU(p), 'var(--brand)') : '') +
+    (pcOl.remaining>0 ? stat('📋 В заказе', fmt(pcOl.remaining).toLocaleString()+' '+AU(p), '#6d28d9') : '');
 
-  document.getElementById('pcPending').innerHTML = pend.length ? `<div style="background:var(--tint-blue);border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;color:#1d4ed8">
+  document.getElementById('pcPending').innerHTML = (pcOl.lines.length ? `<div style="background:#f5f3ff;border:1px solid #c4b5fd;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;color:#4c1d95;margin-bottom:8px" class="pc-ord">
+      <div style="font-weight:700;margin-bottom:4px">📋 Заказано у поставщика — осталось получить ${fmt(pcOl.remaining).toLocaleString()} ${AU(p)}</div>
+      ${pcOl.lines.map(x=>{ const bs = pcOl.bySup[x.sid||'']||{};
+        return `<div>• <b>${fmt(x.qty).toLocaleString()} ${AU(p)}</b> · ${escHtml(x.sup)}${x.doc?' · заказ №'+escHtml(x.doc):''} от ${fmtD(x.date)}${bs.shipped>0?` · отгружено ${fmt(bs.shipped).toLocaleString()}, осталось ${fmt(bs.remaining).toLocaleString()}`:''}</div>`; }).join('')}
+      <div style="margin-top:4px"><a href="#" onclick="closeProductCard&&closeProductCard();showPane('orders');return false" style="color:#6d28d9">Открыть в Orders →</a></div>
+    </div>` : '') + (pend.length ? `<div style="background:var(--tint-blue);border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;color:#1d4ed8">
       🚚 ${[...pend].sort((a,b)=>(a.expected_date||'9999')<(b.expected_date||'9999')?-1:1).map(d=>`<b>+${fmt(d.quantity).toLocaleString()} ${AU(d.products)}</b> · ${escHtml(pendTruckName(d))} · ${escHtml(pendSupName(d))} · ${pendEtaTxt(d.expected_date)}`).join('<br>🚚 ')}
-    </div>` : '';
+    </div>` : '');
 
   document.getElementById('pc-id').value = p.id;
   document.getElementById('pc-name').value = p.name || '';
