@@ -700,3 +700,7 @@ th{font-weight:600 !important}
 #levelsTable td div:not(.type-bar-track):not(.type-bar-fill){max-width:96px;white-space:normal;line-height:1.25;font-size:10.5px}
 #levelsTable td .sup-cell-n{max-width:96px}
 html[data-theme="dark"] .pc-ord{background:#211a3a !important;border-color:#4c3a8a !important;color:#d8ccff !important}
+html[data-theme="dark"] .fc-box-ord{background:#211a3a !important;border-color:#4c3a8a !important}
+html[data-theme="dark"] .fc-box-res{border-color:#8a6a1f !important}
+html[data-theme="dark"] .fc-box-res > div:first-child{color:#E9AA4E !important}
+html[data-theme="dark"] .fc-box-ord > div:first-child{color:#c4b5fd !important}

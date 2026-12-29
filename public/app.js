@@ -1930,16 +1930,16 @@ function renderForecast(){
         <div style="font-size:11px;color:var(--text-2);padding:4px 0;border-top:1px solid ${s.border}">${r.urgency==='out'?'⛔ <strong>Закончился</strong> — '+(r.rate>0?'расход '+fmt(r.rate).toLocaleString()+' '+AU(p)+'/день, ':'расхода нет, но приоритет '+(r.p.priority==='high'?'High':'Medium')+' — ')+'нужен заказ':'⏱ '+(r.daysLeft==null?'<strong>норма не задана</strong>':'<strong>'+r.daysLeft+' дн.</strong> осталось')}</div>
         ${deliverySection}
         ${(()=>{ const ol = orderLinesFor(p.id); if(!ol.lines.length) return '';
-          return `<div style="border-top:1px solid ${s.border};padding-top:6px;font-size:11px">
-            <div style="font-weight:600;color:#6d28d9;margin-bottom:3px">📋 Заказано у поставщика: осталось ${fmt(ol.remaining).toLocaleString()} ${AU(p)}</div>
+          return `<div class="fc-box-ord" style="background:#f5f3ff;border:1px solid #c4b5fd;border-radius:var(--radius-sm);padding:8px 10px;margin-top:2px;font-size:11px">
+            <div style="font-size:10px;font-weight:700;color:#6d28d9;margin-bottom:4px">📋 Заказано у поставщика: осталось ${fmt(ol.remaining).toLocaleString()} ${AU(p)}</div>
             ${ol.lines.slice(0,3).map(x=>`<div style="display:flex;justify-content:space-between;gap:6px;color:var(--text-2)" title="Заказано ${fmt(x.qty).toLocaleString()}; по поставщику отгружено ${fmt((ol.bySup[x.sid||'']||{}).shipped||0).toLocaleString()}">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(x.sup)}${x.doc?' · №'+escHtml(x.doc):''} <span style="color:var(--text-3)">· ${x.date.slice(8,10)}.${x.date.slice(5,7)}</span></span><b>${fmt(x.qty).toLocaleString()} ${AU(p)}</b></div>`).join('')}
             ${ol.lines.length>3?`<div style="color:var(--text-3)">и ещё ${ol.lines.length-3}…</div>`:''}
             ${ol.shipped>0?`<div style="color:var(--text-3)">уже отгружено по заказам: ${fmt(ol.shipped).toLocaleString()} ${AU(p)}</div>`:''}
           </div>`; })()}
         ${(()=>{ const rs = reservationsFor(p.id); if(!rs.length) return '';
-          return `<div style="border-top:1px solid ${s.border};padding-top:6px;font-size:11px">
-            <div style="font-weight:600;color:var(--amber);margin-bottom:3px">📌 Резерв (${rs.length})</div>
+          return `<div class="fc-box-res" style="background:var(--tint-amber);border:1px solid #fcd34d;border-radius:var(--radius-sm);padding:8px 10px;margin-top:2px;font-size:11px">
+            <div style="font-size:10px;font-weight:700;color:#b45309;margin-bottom:4px">📌 Резерв (${rs.length}): ${fmt(rs.reduce((a,x)=>a+Number(x.quantity),0)).toLocaleString()} ${AU(p)}</div>
             ${rs.slice(0,3).map(x=>`<div style="display:flex;justify-content:space-between;gap:6px;color:var(--text-2)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(x.destination||x.note||'без назначения')}${x.date?` <span style="color:var(--text-3)">· ${x.date.slice(8,10)}.${x.date.slice(5,7)}</span>`:''}</span><b>${fmt(x.quantity).toLocaleString()} ${AU(p)}</b></div>`).join('')}
             ${rs.length>3?`<div style="color:var(--text-3)">и ещё ${rs.length-3}…</div>`:''}
           </div>`; })()}
